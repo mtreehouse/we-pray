@@ -178,8 +178,14 @@ test.describe("Bible Room 읽기와 나눔", () => {
 
     // 저장하면 선택이 풀리고, 고른 절마다 내 나눔 표시가 붙는다.
     await expect(tools).toHaveCount(0);
-    for (const verse of [2, 3, 4, 8]) await expect(verseRow(verse)).toContainText("❤️");
-    await expect(verseRow(5)).not.toContainText("❤️");
+    for (const verse of [2, 3, 4, 8]) await expect(verseRow(verse).locator('[data-my-reflection="true"]')).toBeVisible();
+    await expect(page.locator('[data-my-reflection="true"]')).toHaveCount(4);
+    await expect(page.getByText("❤️")).toHaveCount(0);
+    const marker = await verseRow(2).locator('[data-my-reflection="true"]').evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { background: style.backgroundColor, radius: parseFloat(style.borderTopLeftRadius) > 100, clone: style.boxDecorationBreak || style.getPropertyValue("-webkit-box-decoration-break") };
+    });
+    expect(marker).toEqual({ background: "rgba(20, 184, 166, 0.08)", radius: true, clone: "clone" });
 
     await page.getByRole("button", { name: "나눔", exact: true }).click();
     await expect(visibleParagraph(page, reflection)).toBeVisible();

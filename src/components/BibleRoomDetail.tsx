@@ -2667,8 +2667,10 @@ function VerseRow({
         className={`w-full rounded-md px-1 text-left transition ${bibleFontSizeClasses[fontSize]} ${bibleLineHeightClasses[lineHeight]} ${selected ? "text-teal-950 dark:text-teal-100" : "text-slate-800 dark:text-slate-100"}`}
       >
         <span className="mr-2 align-baseline text-xs font-black text-teal-700 dark:text-teal-300">{verseLabel(verse.content, verse.verse, translation)}</span>
-        {text}
-        {verse.myReflectionId ? <span className="ml-1 align-baseline">❤️</span> : null}
+        {/* 내가 나눔을 쓴 절은 본문에 아주 옅은 청록 띠를 깐다(줄마다 양 끝이 둥글다). */}
+        {verse.myReflectionId ? (
+          <span data-my-reflection="true" className="-mx-2 rounded-full bg-teal-500/[0.08] box-decoration-clone px-2 py-0.5 dark:bg-teal-400/[0.13]">{text}</span>
+        ) : text}
       </button>
     </div>
   );
