@@ -10,3 +10,9 @@ coverage
 *.tsbuildinfo
 test-results
 playwright-report
+
+# 성경 본문 데이터는 저장소에 넣지 않는다. 서버에만 둔다 (README "성경 데이터 시딩" 참고).
+bible.json
+bible*.json
+bible*.json.*
+*.bible.json
