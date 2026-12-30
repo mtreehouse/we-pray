@@ -229,6 +229,12 @@ PLAYWRIGHT_CHROMIUM_PATH=/usr/bin/chromium npm run test:e2e
 - 테스트 스택은 `wepray-test-db`(55439), `wepray-test-app`(57639) 컨테이너를 쓰고 운영 DB(`wp-db`)에는 접속하지 않습니다. DB 이름이 `_test`로 끝나지 않으면 통합 테스트가 시작되지 않습니다.
 - 도커 소켓만 공유하는 컨테이너 안에서 실행할 때는 `TEST_HOST=172.17.0.1`처럼 도커 브리지 주소를 지정합니다.
 
+성경 본문 데이터(`prisma/bible.json`)는 아래 스크립트로 검증합니다. 빠진 책, 책 코드 불일치, 번역본끼리 어긋난 본문, 제어 문자·각주 잔여물 등을 보고하며 오류가 있으면 종료 코드 1을 돌려줍니다.
+
+```bash
+node scripts/validate-bible-data.mjs            # --verbose 로 전체 목록 출력
+```
+
 ## 운영 실행
 
 루트 디렉터리에서 Docker Compose로 실행합니다.
