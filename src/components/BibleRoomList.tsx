@@ -2,11 +2,20 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { BookOpen, CalendarDays, Crown, Info, Plus, Search } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { BookOpen, CalendarDays, CalendarPlus, Crown, Info, Plus, Search } from "lucide-react";
 import { RoomListGuide } from "@/components/RoomListGuide";
 import { Modal } from "@/components/ui/Modal";
 import { Toast } from "@/components/ui/Toast";
+import {
+  addUtcDays,
+  MAX_START_DATE_OFFSET_DAYS,
+  parseDateKey,
+  previewBiblePlan,
+  toDateKey,
+  todayDateKey,
+  type BibleBookChapterCount
+} from "@/lib/bible-plan-dates";
 import { noBrowserInputSuggestions, noBrowserPasswordSuggestions } from "@/lib/browser-input";
 
 type BibleRoomSummary = {
@@ -317,15 +326,58 @@ function CreateBibleRoomModal({
   const [durationMonths, setDurationMonths] = useState(12);
   const [excludeSunday, setExcludeSunday] = useState(false);
   const [planType, setPlanType] = useState("SEQUENTIAL");
+  const [startDate, setStartDate] = useState(() => todayDateKey());
   const [planInfoOpen, setPlanInfoOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  const minStartDate = todayDateKey();
+  const maxStartDate = toDateKey(addUtcDays(parseDateKey(minStartDate) ?? new Date(), MAX_START_DATE_OFFSET_DAYS));
+  const startDateValid = Boolean(parseDateKey(startDate)) && startDate >= minStartDate && startDate <= maxStartDate;
+  // 하루 분량은 DB에 실제로 들어 있는 책별 장 수로 계산한다. undefined: 불러오는 중, null: 불러오지 못함.
+  const [books, setBooks] = useState<BibleBookChapterCount[] | null | undefined>(undefined);
+  const planPreview = useMemo(
+    () => (startDateValid ? previewBiblePlan({ scope, planType, durationMonths, excludeSunday, startDateKey: startDate, books: books ?? null }) : null),
+    [startDateValid, scope, planType, durationMonths, excludeSunday, startDate, books]
+  );
+
+  useEffect(() => {
+    if (!open || books) return;
+    let cancelled = false;
+
+    setBooks(undefined);
+    fetch("/api/bible-rooms/chapter-counts")
+      .then(async (res) => {
+        const data = (await res.json()) as { books?: BibleBookChapterCount[] };
+        if (!res.ok || !Array.isArray(data.books)) throw new Error("chapter counts unavailable");
+        if (!cancelled) setBooks(data.books);
+      })
+      .catch(() => {
+        if (!cancelled) setBooks(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // books가 채워진 뒤에는 다시 불러오지 않는다.
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    // 팝업을 열어둔 채 날짜가 바뀌었거나 지난 날짜가 남아 있으면 오늘로 맞춘다.
+    setStartDate((current) => (current < todayDateKey() ? todayDateKey() : current));
+  }, [open]);
+
   async function submit() {
+    if (!startDateValid) {
+      onToast("시작 날짜를 오늘부터 1년 이내로 선택해주세요.");
+      return;
+    }
+
     setLoading(true);
     const res = await fetch("/api/bible-rooms", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title, description, password, scope, durationMonths, excludeSunday, planType })
+      body: JSON.stringify({ title, description, password, scope, durationMonths, excludeSunday, planType, startDate })
     });
     const data = (await res.json()) as { roomId?: string; error?: string };
     setLoading(false);
@@ -342,6 +394,7 @@ function CreateBibleRoomModal({
     setDurationMonths(12);
     setExcludeSunday(false);
     setPlanType("SEQUENTIAL");
+    setStartDate(todayDateKey());
     onCreated(data.roomId);
   }
 
@@ -385,6 +438,22 @@ function CreateBibleRoomModal({
           ]}
           onChange={setScope}
         />
+
+        <div>
+          <label htmlFor="bible-room-start-date" className="mb-2 flex items-center gap-1.5 text-sm font-black text-slate-700 dark:text-slate-300">
+            <CalendarPlus size={16} />
+            시작 날짜
+          </label>
+          <input
+            id="bible-room-start-date"
+            type="date"
+            value={startDate}
+            min={minStartDate}
+            max={maxStartDate}
+            onChange={(event) => setStartDate(event.target.value)}
+            className="w-full min-w-0 appearance-none rounded-lg border border-slate-200 bg-white px-4 py-3 font-bold text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:[color-scheme:dark]"
+          />
+        </div>
 
         <div>
           <label className="mb-2 flex items-center gap-1.5 text-sm font-black text-slate-700 dark:text-slate-300">
@@ -439,9 +508,25 @@ function CreateBibleRoomModal({
 
         <PlanTypeInfoModal open={planInfoOpen} onClose={() => setPlanInfoOpen(false)} />
 
-        <p className="rounded-lg bg-teal-50 px-3 py-2 text-xs font-bold text-teal-800 dark:bg-teal-950/40 dark:text-teal-200">
-          생성한 날 기준으로 플랜이 시작됩니다!
-        </p>
+        <div className="rounded-lg bg-teal-50 px-3 py-2.5 text-teal-800 dark:bg-teal-950/40 dark:text-teal-200" aria-live="polite">
+          {planPreview ? (
+            <>
+              <p className="text-sm font-black">
+                {formatPlanDate(planPreview.startDateKey)} ~ {formatPlanDate(planPreview.endDateKey)}
+              </p>
+              <p className="mt-1 text-xs font-bold">
+                {planPreview.chapters
+                  ? `${formatChaptersPerDay(planPreview.chapters.minPerDay, planPreview.chapters.maxPerDay)} · 총 ${planPreview.chapters.total.toLocaleString("ko-KR")}장 · `
+                  : books === undefined
+                    ? "하루 분량 계산 중 · "
+                    : ""}
+                읽는 날 {planPreview.readingDayCount.toLocaleString("ko-KR")}일
+              </p>
+            </>
+          ) : (
+            <p className="text-xs font-bold">시작 날짜를 오늘부터 1년 이내로 선택해주세요.</p>
+          )}
+        </div>
 
         <button
           type="button"
@@ -454,6 +539,21 @@ function CreateBibleRoomModal({
       </div>
     </Modal>
   );
+}
+
+const planWeekdays = ["일", "월", "화", "수", "목", "금", "토"];
+
+function formatPlanDate(dateKey: string) {
+  const date = parseDateKey(dateKey);
+  if (!date) return dateKey;
+  return `${date.getUTCFullYear()}년 ${date.getUTCMonth() + 1}월 ${date.getUTCDate()}일(${planWeekdays[date.getUTCDay()]})`;
+}
+
+function formatChaptersPerDay(min: number, max: number) {
+  if (min === max) return `하루 ${max}장`;
+  // 분량보다 날짜가 많으면 읽을 장이 없는 날이 생긴다.
+  if (min === 0) return `하루 최대 ${max}장`;
+  return `하루 ${min}~${max}장`;
 }
 
 function PlanTypeInfoModal({ open, onClose }: { open: boolean; onClose: () => void }) {

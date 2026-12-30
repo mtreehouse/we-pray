@@ -1,5 +1,16 @@
 import { BiblePlanType, BibleScope, Prisma } from "@prisma/client";
 
+import { createReadingDates, dailySliceRange, MCHEYNE_TRACK_BOOK_ORDERS } from "@/lib/bible-plan-dates";
+
+export {
+  createReadingDates,
+  parseDateKey,
+  startOfUtcDay,
+  toDateKey,
+  todayDateKey,
+  todayUtcDate
+} from "@/lib/bible-plan-dates";
+
 const MCHEYNE_PLAN_TYPE = "MCHEYNE" as BiblePlanType;
 
 export type BibleChapterRef = {
@@ -89,76 +100,6 @@ const CHRONOLOGICAL_BOOK_ORDER = [
 const chronologicalRank = new Map(
   CHRONOLOGICAL_BOOK_ORDER.map((bookCode, index) => [bookCode, index])
 );
-
-const NEW_TESTAMENT_ORDER = [
-  "MAT", "MRK", "LUK", "JHN", "ACT", "ROM", "1CO", "2CO", "GAL", "EPH", "PHP", "COL", "1TH", "2TH", "1TI", "2TI", "TIT", "PHM", "HEB", "JAS", "1PE", "2PE", "1JN", "2JN", "3JN", "JUD", "REV"
-];
-
-const MCHEYNE_TRACK_BOOK_ORDERS = [
-  ["GEN", "EXO", "LEV", "NUM", "DEU", "JOS", "JDG", "RUT", "1SA", "2SA", "1KI", "2KI", "1CH", "2CH"],
-  NEW_TESTAMENT_ORDER,
-  ["EZR", "NEH", "EST", "JOB", "PSA", "PRO", "ECC", "SNG", "ISA", "JER", "LAM", "EZK", "DAN", "HOS", "JOL", "AMO", "OBA", "JON", "MIC", "NAH", "HAB", "ZEP", "HAG", "ZEC", "MAL"],
-  ["ACT", "ROM", "1CO", "2CO", "GAL", "EPH", "PHP", "COL", "1TH", "2TH", "1TI", "2TI", "TIT", "PHM", "HEB", "JAS", "1PE", "2PE", "1JN", "2JN", "3JN", "JUD", "REV", "PSA", "MAT", "MRK", "LUK", "JHN"]
-];
-
-export function startOfUtcDay(date: Date) {
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
-
-export function parseDateKey(dateKey: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
-  const date = new Date(`${dateKey}T00:00:00.000Z`);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-export function toDateKey(date: Date) {
-  return startOfUtcDay(date).toISOString().slice(0, 10);
-}
-
-export function todayDateKey(timeZone = "Asia/Seoul") {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-
-  return `${values.year}-${values.month}-${values.day}`;
-}
-
-export function todayUtcDate(timeZone = "Asia/Seoul") {
-  return parseDateKey(todayDateKey(timeZone)) ?? startOfUtcDay(new Date());
-}
-
-function addUtcDays(date: Date, days: number) {
-  const next = new Date(date);
-  next.setUTCDate(next.getUTCDate() + days);
-  return next;
-}
-
-function addUtcMonths(date: Date, months: number) {
-  const next = new Date(date);
-  next.setUTCMonth(next.getUTCMonth() + months);
-  return startOfUtcDay(next);
-}
-
-function isSundayUtc(date: Date) {
-  return date.getUTCDay() === 0;
-}
-
-export function createReadingDates(startDate: Date, durationMonths: number, excludeSunday: boolean) {
-  const start = startOfUtcDay(startDate);
-  const endExclusive = addUtcMonths(start, durationMonths);
-  const dates: Date[] = [];
-
-  for (let cursor = start; cursor < endExclusive; cursor = addUtcDays(cursor, 1)) {
-    if (excludeSunday && isSundayUtc(cursor)) continue;
-    dates.push(new Date(cursor));
-  }
-
-  return dates;
-}
 
 function scopeWhere(scope: BibleScope): Prisma.BibleVerseWhereInput {
   if (scope === BibleScope.OLD_TESTAMENT) return { bookNumber: { lte: 39 } };
@@ -250,8 +191,7 @@ function buildMcheynePlanRows(roomId: string, readingDates: Date[], chapters: Bi
 
   for (let dayIndex = 0; dayIndex < readingDates.length; dayIndex += 1) {
     const dailyChapters = tracks.flatMap((track) => {
-      const start = Math.floor((dayIndex * track.length) / readingDates.length);
-      const end = Math.floor(((dayIndex + 1) * track.length) / readingDates.length);
+      const { start, end } = dailySliceRange(dayIndex, track.length, readingDates.length);
       return track.slice(start, end);
     });
 
@@ -309,8 +249,7 @@ export async function buildBiblePlanRows(
   const rows: BiblePlanCreateRow[] = [];
 
   for (let dayIndex = 0; dayIndex < readingDates.length; dayIndex += 1) {
-    const start = Math.floor((dayIndex * chapters.length) / readingDates.length);
-    const end = Math.floor(((dayIndex + 1) * chapters.length) / readingDates.length);
+    const { start, end } = dailySliceRange(dayIndex, chapters.length, readingDates.length);
     const dailyChapters = chapters.slice(start, end);
 
     if (dailyChapters.length === 0) continue;

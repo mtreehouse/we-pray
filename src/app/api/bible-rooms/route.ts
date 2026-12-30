@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { RoomMemberRole } from "@prisma/client";
-import { buildBiblePlanRows, todayUtcDate } from "@/lib/bible-plan";
+import { buildBiblePlanRows, parseDateKey, todayUtcDate } from "@/lib/bible-plan";
+import { validatePlanStartDate } from "@/lib/bible-plan-dates";
 import { normalizeBiblePlanType, normalizeBibleScope, numericBodyValue } from "@/lib/bible-api";
 import { hashPassword } from "@/lib/password";
 import { requireNickname } from "@/lib/permissions";
@@ -64,11 +65,19 @@ export async function POST(req: Request) {
     durationMonths?: unknown;
     excludeSunday?: unknown;
     planType?: unknown;
+    startDate?: unknown;
   };
   const scope = normalizeBibleScope(body.scope);
   const planType = normalizeBiblePlanType(body.planType);
   const durationMonths = numericBodyValue(body.durationMonths);
-  const error = validateBibleRoomInput({
+  // 시작 날짜를 보내지 않으면 기존처럼 생성한 날(한국 시간)부터 시작한다.
+  const startDate =
+    body.startDate === undefined || body.startDate === null || body.startDate === ""
+      ? todayUtcDate()
+      : typeof body.startDate === "string"
+        ? parseDateKey(body.startDate)
+        : null;
+  const inputError = validateBibleRoomInput({
     title: body.title,
     description: body.description,
     password: body.password,
@@ -76,6 +85,7 @@ export async function POST(req: Request) {
     planType: planType ?? undefined,
     durationMonths
   });
+  const error = inputError ?? validatePlanStartDate(startDate);
 
   if (error) {
     return NextResponse.json({ error }, { status: 400 });
@@ -113,7 +123,7 @@ export async function POST(req: Request) {
         durationMonths,
         excludeSunday: Boolean(body.excludeSunday),
         planType: planType!,
-        startDate: todayUtcDate()
+        startDate: startDate!
       });
 
       await tx.biblePlan.createMany({
