@@ -1,5 +1,7 @@
 // Prisma에 의존하지 않는 통독 플랜 날짜/분량 계산. 서버(플랜 생성)와 클라이언트(생성 전 미리보기)가 함께 사용한다.
 
+import { MCHEYNE_DAY_COUNT, mcheyneDaySegments } from "@/lib/bible-plan-orders";
+
 export const MAX_START_DATE_OFFSET_DAYS = 365;
 
 export function startOfUtcDay(date: Date) {
@@ -40,10 +42,11 @@ export function addUtcDays(date: Date, days: number) {
   return next;
 }
 
-function addUtcMonths(date: Date, months: number) {
-  const next = new Date(date);
-  next.setUTCMonth(next.getUTCMonth() + months);
-  return startOfUtcDay(next);
+/** 달을 더한다. 그 달에 같은 날짜가 없으면 말일로 맞춘다(1월 31일 + 1개월 = 2월 28일). */
+export function addUtcMonths(date: Date, months: number) {
+  const monthIndex = date.getUTCMonth() + months;
+  const lastDay = new Date(Date.UTC(date.getUTCFullYear(), monthIndex + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(date.getUTCFullYear(), monthIndex, Math.min(date.getUTCDate(), lastDay)));
 }
 
 function isSundayUtc(date: Date) {
@@ -81,17 +84,6 @@ export function dailySliceRange(dayIndex: number, totalCount: number, dayCount: 
 }
 
 export const OLD_TESTAMENT_LAST_BOOK_NUMBER = 39;
-
-export const NEW_TESTAMENT_ORDER = [
-  "MAT", "MRK", "LUK", "JHN", "ACT", "ROM", "1CO", "2CO", "GAL", "EPH", "PHP", "COL", "1TH", "2TH", "1TI", "2TI", "TIT", "PHM", "HEB", "JAS", "1PE", "2PE", "1JN", "2JN", "3JN", "JUD", "REV"
-];
-
-export const MCHEYNE_TRACK_BOOK_ORDERS = [
-  ["GEN", "EXO", "LEV", "NUM", "DEU", "JOS", "JDG", "RUT", "1SA", "2SA", "1KI", "2KI", "1CH", "2CH"],
-  NEW_TESTAMENT_ORDER,
-  ["EZR", "NEH", "EST", "JOB", "PSA", "PRO", "ECC", "SNG", "ISA", "JER", "LAM", "EZK", "DAN", "HOS", "JOL", "AMO", "OBA", "JON", "MIC", "NAH", "HAB", "ZEP", "HAG", "ZEC", "MAL"],
-  ["ACT", "ROM", "1CO", "2CO", "GAL", "EPH", "PHP", "COL", "1TH", "2TH", "1TI", "2TI", "TIT", "PHM", "HEB", "JAS", "1PE", "2PE", "1JN", "2JN", "3JN", "JUD", "REV", "PSA", "MAT", "MRK", "LUK", "JHN"]
-];
 
 export type BibleBookChapterCount = {
   bookNumber: number;
@@ -141,15 +133,33 @@ export function previewBiblePlan(input: {
     if (input.scope === "NEW_TESTAMENT") return book.bookNumber > OLD_TESTAMENT_LAST_BOOK_NUMBER;
     return true;
   });
-  const chapterCountByBook = new Map(scopeBooks.map((book) => [book.bookCode, book.chapterCount]));
-  const sumChapters = (bookCodes: string[]) =>
-    bookCodes.reduce((sum, bookCode) => sum + (chapterCountByBook.get(bookCode) ?? 0), 0);
+  if (input.planType === "MCHEYNE") {
+    // 맥체인은 정해진 표대로 365일을 읽는다. 윤년이 끼어 날짜가 하루 남으면 그날은 비워 둔다.
+    const dayCount = Math.min(readingDates.length, MCHEYNE_DAY_COUNT);
+    const perDay = Array.from({ length: dayCount }, (_, dayIndex) =>
+      mcheyneDaySegments(dayIndex).reduce((sum, segment) => sum + (segment.endChapter - segment.startChapter + 1), 0)
+    );
+    return {
+      startDateKey: dates.startDateKey,
+      endDateKey: toDateKey(readingDates[dayCount - 1]),
+      readingDayCount: dayCount,
+      chapters: {
+        total: perDay.reduce((sum, count) => sum + count, 0),
+        minPerDay: Math.min(...perDay),
+        maxPerDay: Math.max(...perDay)
+      }
+    };
+  }
 
-  // 맥체인은 트랙별로 따로 나누고, 그 외 방식은 순서만 다를 뿐 전체 장을 한 줄로 나눈다.
+  // 병행은 구약과 신약을 따로 나눠 날마다 함께 읽고, 그 외 방식은 순서만 다를 뿐 전체 장을 한 줄로 나눈다.
+  const sumBooks = (books: BibleBookChapterCount[]) => books.reduce((sum, book) => sum + book.chapterCount, 0);
   const trackLengths = (
-    input.planType === "MCHEYNE"
-      ? MCHEYNE_TRACK_BOOK_ORDERS.map(sumChapters)
-      : [scopeBooks.reduce((sum, book) => sum + book.chapterCount, 0)]
+    input.planType === "PARALLEL"
+      ? [
+          sumBooks(scopeBooks.filter((book) => book.bookNumber <= OLD_TESTAMENT_LAST_BOOK_NUMBER)),
+          sumBooks(scopeBooks.filter((book) => book.bookNumber > OLD_TESTAMENT_LAST_BOOK_NUMBER))
+        ]
+      : [sumBooks(scopeBooks)]
   ).filter((length) => length > 0);
   if (trackLengths.length === 0) return { ...dates, chapters: null };
 

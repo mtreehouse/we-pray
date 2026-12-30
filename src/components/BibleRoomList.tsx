@@ -17,6 +17,7 @@ import {
   type BibleBookChapterCount
 } from "@/lib/bible-plan-dates";
 import { noBrowserInputSuggestions, noBrowserPasswordSuggestions } from "@/lib/browser-input";
+import { MCHEYNE_DURATION_MONTHS, PLAN_EMPTY_DAY_ERROR, validatePlanOptions } from "@/lib/bible-plan-orders";
 
 type BibleRoomSummary = {
   id: string;
@@ -33,6 +34,8 @@ type BibleRoomSummary = {
   isPlanCompleted?: boolean;
 };
 
+const PLAN_DURATION_MONTHS = [1, 2, 3, 6, 12];
+
 const scopeLabels: Record<string, string> = {
   OLD_TESTAMENT: "구약",
   NEW_TESTAMENT: "신약",
@@ -47,6 +50,7 @@ const planTypeLabels: Record<string, string> = {
   CHRONOLOGICAL: "연대기순",
   PARALLEL: "병행",
   MCHEYNE: "맥체인",
+  HISTORICAL: "역사순",
   정주행: "정주행",
   연대기순: "연대기순",
   병행: "병행",
@@ -340,6 +344,36 @@ function CreateBibleRoomModal({
     [startDateValid, scope, planType, durationMonths, excludeSunday, startDate, books]
   );
 
+  // 맥체인은 전체·12개월·매일, 병행은 전체 범위로만 만들 수 있다. 고르는 순간 나머지 값을 맞춘다.
+  const mcheyne = planType === "MCHEYNE";
+  const scopeLocked = mcheyne || planType === "PARALLEL";
+
+  function choosePlanType(next: string) {
+    setPlanType(next);
+    if (next === "MCHEYNE" || next === "PARALLEL") setScope("ALL");
+    if (next === "MCHEYNE") {
+      setDurationMonths(MCHEYNE_DURATION_MONTHS);
+      setExcludeSunday(false);
+    }
+  }
+
+  // 장 수보다 날짜가 많아 읽을 본문이 없는 날이 생기는 기간은 고를 수 없다(예: 신약 12개월).
+  const hasEmptyDays = (months: number, sunday = excludeSunday) => {
+    if (!startDateValid || !books) return false;
+    const preview = previewBiblePlan({ scope, planType, durationMonths: months, excludeSunday: sunday, startDateKey: startDate, books });
+    return preview?.chapters?.minPerDay === 0;
+  };
+  const planOptionError =
+    validatePlanOptions({ scope, planType, durationMonths, excludeSunday }) ?? (hasEmptyDays(durationMonths) ? PLAN_EMPTY_DAY_ERROR : null);
+
+  useEffect(() => {
+    // 범위나 방식을 바꿔 지금 기간으로는 빈 날이 생기면, 가능한 가장 긴 기간으로 줄인다.
+    if (!hasEmptyDays(durationMonths)) return;
+    const next = [...PLAN_DURATION_MONTHS].reverse().find((months) => months < durationMonths && !hasEmptyDays(months));
+    if (next) setDurationMonths(next);
+    // hasEmptyDays 는 아래 값들로만 정해진다.
+  }, [scope, planType, durationMonths, excludeSunday, startDate, books]);
+
   useEffect(() => {
     if (!open || books) return;
     let cancelled = false;
@@ -370,6 +404,10 @@ function CreateBibleRoomModal({
   async function submit() {
     if (!startDateValid) {
       onToast("시작 날짜를 오늘부터 1년 이내로 선택해주세요.");
+      return;
+    }
+    if (planOptionError) {
+      onToast(planOptionError);
       return;
     }
 
@@ -436,6 +474,7 @@ function CreateBibleRoomModal({
             ["OLD_TESTAMENT", "구약"],
             ["NEW_TESTAMENT", "신약"]
           ]}
+          disabledValues={scopeLocked ? ["OLD_TESTAMENT", "NEW_TESTAMENT"] : []}
           onChange={setScope}
         />
 
@@ -455,10 +494,12 @@ function CreateBibleRoomModal({
           <select
             value={durationMonths}
             onChange={(event) => setDurationMonths(Number(event.target.value))}
-            className="w-full rounded-lg border border-slate-200 bg-white px-4 py-3 font-bold text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            disabled={mcheyne}
+            aria-label="통독 기간"
+            className="disabled:opacity-60 w-full rounded-lg border border-slate-200 bg-white px-4 py-3 font-bold text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           >
-            {[1, 2, 3, 6, 12].map((month) => (
-              <option key={month} value={month}>{month}개월</option>
+            {PLAN_DURATION_MONTHS.map((month) => (
+              <option key={month} value={month} disabled={hasEmptyDays(month)}>{month}개월</option>
             ))}
           </select>
         </div>
@@ -472,7 +513,8 @@ function CreateBibleRoomModal({
             type="checkbox"
             checked={excludeSunday}
             onChange={(event) => setExcludeSunday(event.target.checked)}
-            className="h-5 w-5 accent-teal-700"
+            disabled={mcheyne}
+            className="disabled:opacity-50 h-5 w-5 accent-teal-700"
           />
         </label>
 
@@ -482,10 +524,11 @@ function CreateBibleRoomModal({
           options={[
             ["SEQUENTIAL", "정주행"],
             ["CHRONOLOGICAL", "연대기순"],
+            ["HISTORICAL", "역사순"],
             ["PARALLEL", "병행"],
             ["MCHEYNE", "맥체인"]
           ]}
-          onChange={setPlanType}
+          onChange={choosePlanType}
           labelAction={
             <button
               type="button"
@@ -499,6 +542,12 @@ function CreateBibleRoomModal({
         />
 
         <PlanTypeInfoModal open={planInfoOpen} onClose={() => setPlanInfoOpen(false)} />
+
+        {scopeLocked ? (
+          <p className="-mt-1 text-xs font-bold text-slate-500 dark:text-slate-400">
+            {mcheyne ? "맥체인은 전체 범위를 12개월 동안 매일 읽는 방식으로만 만들 수 있습니다." : "병행은 전체 범위에서만 선택할 수 있습니다."}
+          </p>
+        ) : null}
 
         <div className="rounded-lg bg-teal-50 px-3 py-2.5 text-teal-800 dark:bg-teal-950/40 dark:text-teal-200" aria-live="polite">
           {planPreview ? (
@@ -523,7 +572,7 @@ function CreateBibleRoomModal({
         <button
           type="button"
           onClick={submit}
-          disabled={loading}
+          disabled={loading || Boolean(planOptionError)}
           className="rounded-lg bg-teal-700 px-4 py-3 font-bold text-white disabled:opacity-60"
         >
           {loading ? "생성 중" : "생성"}
@@ -665,9 +714,10 @@ function formatChaptersPerDay(min: number, max: number) {
 function PlanTypeInfoModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const items = [
     ["정주행", "창세기부터 요한계시록까지 성경책 순서대로 장을 균등하게 나눕니다."],
-    ["연대기순", "창세기, 욥기, 출애굽기처럼 사건 흐름에 가깝게 책 순서를 재배열해 나눕니다."],
-    ["병행", "전체 범위에서는 구약 3장과 신약 1장을 번갈아 섞습니다. 구약/신약만 선택하면 해당 범위 순서대로 갑니다."],
-    ["맥체인", "4개 트랙을 병렬로 배정합니다: 창세기 계열, 마태복음부터 신약, 에스라/시편/예언서, 사도행전부터 신약 재독과 시편 재독."]
+    ["연대기순", "창세기, 욥기, 출애굽기처럼 사건 흐름에 가깝게 책 순서만 바꿔서 나눕니다. 책은 처음부터 끝까지 이어서 읽습니다."],
+    ["역사순", "역사의 흐름을 따라 읽습니다. 사무엘서 사이에 다윗의 시편을, 열왕기 사이에 그 시대 예언서를, 사도행전 사이에 바울 서신을 넣는 식으로 책을 나눠서 배치합니다."],
+    ["병행", "구약과 신약을 각각 기간 전체에 고르게 나눠 날마다 함께 읽습니다. 전체 범위에서만 선택할 수 있습니다."],
+    ["맥체인", "맥체인 목사의 1년 읽기표 그대로 하루 네 곳씩 읽습니다. 구약은 한 번, 신약과 시편은 두 번 읽습니다. 전체 범위·12개월로만 만들 수 있습니다."]
   ];
 
   return (
@@ -690,7 +740,8 @@ function OptionGroup({
   value,
   options,
   onChange,
-  labelAction
+  labelAction,
+  disabledValues = []
 }: {
   label: string;
   icon?: React.ReactNode;
@@ -698,6 +749,7 @@ function OptionGroup({
   options: Array<[string, string]>;
   onChange: (value: string) => void;
   labelAction?: React.ReactNode;
+  disabledValues?: string[];
 }) {
   return (
     <div>
@@ -706,13 +758,15 @@ function OptionGroup({
         <span>{label}</span>
         {labelAction}
       </div>
-      <div className={`grid gap-2 ${options.length > 3 ? "grid-cols-2" : "grid-cols-3"}`}>
+      <div className={`grid gap-2 ${options.length === 4 ? "grid-cols-2" : "grid-cols-3"}`}>
         {options.map(([optionValue, text]) => (
           <button
             key={optionValue}
             type="button"
             onClick={() => onChange(optionValue)}
-            className={`min-h-11 rounded-lg border px-2 text-sm font-black ${
+            disabled={disabledValues.includes(optionValue)}
+            aria-pressed={value === optionValue}
+            className={`min-h-11 rounded-lg border px-2 text-sm font-black disabled:opacity-40 ${
               value === optionValue
                 ? "border-teal-700 bg-teal-700 text-white"
                 : "border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"

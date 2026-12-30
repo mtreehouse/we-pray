@@ -6,7 +6,7 @@ type PlanDay = {
   date: string;
   isCompleted: boolean;
   hasReflection: boolean;
-  plans: Array<{ id: string; bookCode: string; bookName: string; startChapter: number; endChapter: number }>;
+  plans: Array<{ id: string; bookCode: string; bookName: string; startChapter: number; endChapter: number; startVerse: number | null; endVerse: number | null }>;
 };
 
 type Reading = {
@@ -233,31 +233,149 @@ describe("성경방 생성", () => {
     expect(chapterTotal(days)).toBe(preview.chapters!.total);
   });
 
-  it.each(["SEQUENTIAL", "CHRONOLOGICAL", "PARALLEL", "MCHEYNE"])(
-    "전체 범위 %s 3개월 방의 총 장수·하루 분량이 미리보기와 같다",
-    async (planType) => {
-      const created = await createRoom(owner, { scope: "ALL", planType, durationMonths: 3 });
-      const days = await planDays(owner, created.roomId);
-      const preview = previewBiblePlan({ scope: "ALL", planType, durationMonths: 3, excludeSunday: false, startDateKey: today, books })!;
-      const perDay = days.map((day) => chapterTotal([day]));
+  it.each([
+    ["SEQUENTIAL", 3],
+    ["CHRONOLOGICAL", 3],
+    ["HISTORICAL", 3],
+    ["PARALLEL", 3],
+    ["MCHEYNE", 12]
+  ] as const)("전체 범위 %s %d개월 방의 총 장수·하루 분량·종료일이 미리보기와 같고 빈 날이 없다", async (planType, durationMonths) => {
+    const created = await createRoom(owner, { scope: "ALL", planType, durationMonths });
+    const days = await planDays(owner, created.roomId);
+    const preview = previewBiblePlan({ scope: "ALL", planType, durationMonths, excludeSunday: false, startDateKey: today, books })!;
+    const perDay = days.map((day) => chapterTotal([day]));
 
-      expect(chapterTotal(days)).toBe(preview.chapters!.total);
-      expect(days.at(-1)?.date).toBe(preview.endDateKey);
-      expect(Math.max(...perDay)).toBe(preview.chapters!.maxPerDay);
-      expect(Math.min(...perDay)).toBe(preview.chapters!.minPerDay);
-      expect(created.planRowCount).toBe(days.reduce((sum, day) => sum + day.plans.length, 0));
+    expect(chapterTotal(days)).toBe(preview.chapters!.total);
+    expect(days).toHaveLength(preview.readingDayCount);
+    expect(days[0].date).toBe(today);
+    expect(days.at(-1)?.date).toBe(preview.endDateKey);
+    expect(Math.max(...perDay)).toBe(preview.chapters!.maxPerDay);
+    expect(Math.min(...perDay)).toBe(preview.chapters!.minPerDay);
+    expect(Math.min(...perDay)).toBeGreaterThan(0);
+    expect(created.planRowCount).toBe(days.reduce((sum, day) => sum + day.plans.length, 0));
+  });
+
+  it("연대기순은 책을 통째로, 역사순은 책을 나눠서 흐름대로 둔다", async () => {
+    const flatten = (days: PlanDay[]) => days.flatMap((day) => day.plans.flatMap((plan) => Array.from({ length: plan.endChapter - plan.startChapter + 1 }, (_, index) => `${plan.bookCode}:${plan.startChapter + index}`)));
+
+    const chronological = flatten(await planDays(owner, (await createRoom(owner, { scope: "ALL", planType: "CHRONOLOGICAL", durationMonths: 12 })).roomId));
+    expect([...new Set(chronological.map((key) => key.split(":")[0]))].slice(0, 3)).toEqual(["GEN", "JOB", "EXO"]);
+    expect(chronological.indexOf("JOB:1")).toBe(50);
+
+    const historical = flatten(await planDays(owner, (await createRoom(owner, { scope: "ALL", planType: "역사순", durationMonths: 12 })).roomId));
+    expect(historical).toHaveLength(1189);
+    expect(new Set(historical).size).toBe(1189);
+    expect(historical.slice(10, 13)).toEqual(["GEN:11", "JOB:1", "JOB:2"]);
+    expect(historical.indexOf("GEN:12")).toBe(11 + 42);
+    const order = ["2SA:12", "PSA:51", "2SA:13", "2KI:25", "LAM:1", "EZR:4", "HAG:1", "EZR:5", "MAL:4", "MAT:1", "ACT:14", "JAS:1", "GAL:1", "ACT:15", "REV:22"].map((key) => historical.indexOf(key));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(await prisma.bibleRoom.count({ where: { planType: "HISTORICAL" } })).toBeGreaterThan(0);
+  });
+
+  it("병행은 구약과 신약을 끝까지 함께 나눠 읽는다", async () => {
+    const days = await planDays(owner, (await createRoom(owner, { scope: "ALL", planType: "PARALLEL", durationMonths: 6 })).roomId);
+    const newTestament = new Set(books.filter((book) => book.bookNumber >= 40).map((book) => book.bookCode));
+
+    // 6개월이면 구약 5장 안팎 + 신약 1~2장. 날마다 구약을 먼저, 신약을 나중에 읽는다.
+    expect(days[0].plans.map((plan) => [plan.bookCode, plan.startChapter, plan.endChapter])).toEqual([["GEN", 1, 5], ["MAT", 1, 1]]);
+    for (const day of days) {
+      const kinds = day.plans.map((plan) => newTestament.has(plan.bookCode));
+      expect(kinds.includes(true) && kinds.includes(false), day.date).toBe(true);
+      expect(kinds, day.date).toEqual([...kinds].sort((a, b) => Number(a) - Number(b)));
     }
-  );
+    expect(days.at(-1)!.plans.map((plan) => plan.bookCode)).toEqual(expect.arrayContaining(["MAL", "REV"]));
+  });
 
-  it("연대기순은 욥기를 창세기 다음에, 병행은 구약 3장 뒤에 신약 1장을 둔다", async () => {
-    const chronological = await planDays(owner, (await createRoom(owner, { scope: "ALL", planType: "CHRONOLOGICAL", durationMonths: 12 })).roomId);
-    const order = [...new Set(chronological.flatMap((day) => day.plans.map((plan) => plan.bookCode)))];
-    expect(order.slice(0, 3)).toEqual(["GEN", "JOB", "EXO"]);
+  it.each([
+    [{ scope: "ALL", planType: "MCHEYNE", durationMonths: 3 }, "맥체인은 12개월로만 선택할 수 있습니다."],
+    [{ scope: "OLD_TESTAMENT", planType: "MCHEYNE", durationMonths: 12 }, "맥체인은 통독 범위를 전체로만 선택할 수 있습니다."],
+    [{ scope: "ALL", planType: "MCHEYNE", durationMonths: 12, excludeSunday: true }, "맥체인은 매일 읽는 방식이라 주일을 제외할 수 없습니다."],
+    [{ scope: "NEW_TESTAMENT", planType: "PARALLEL", durationMonths: 3 }, "병행은 구약과 신약을 함께 읽는 방식이라 통독 범위를 전체로만 선택할 수 있습니다."],
+    [{ scope: "NEW_TESTAMENT", planType: "SEQUENTIAL", durationMonths: 12 }, "선택한 기간이 길어 읽을 본문이 없는 날이 생깁니다. 통독 기간을 줄여주세요."],
+    [{ scope: "NEW_TESTAMENT", planType: "HISTORICAL", durationMonths: 12, excludeSunday: true }, "선택한 기간이 길어 읽을 본문이 없는 날이 생깁니다. 통독 기간을 줄여주세요."]
+  ])("만들 수 없는 조합 %j 은 400 이고 방이 남지 않는다", async (override, message) => {
+    const response = await outsider.api.post<{ error: string }>("/api/bible-rooms", roomInput(override));
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe(message);
+    expect(await prisma.bibleRoom.count({ where: { creatorUserId: outsider.user.id } })).toBe(0);
+    expect(await prisma.bibleRoomMember.count({ where: { userId: outsider.user.id } })).toBe(0);
+  });
 
-    const parallel = await planDays(owner, (await createRoom(owner, { scope: "ALL", planType: "PARALLEL", durationMonths: 12 })).roomId);
-    // 12개월이면 하루 3장 안팎이라 첫날은 창세기 1~3장, 둘째 날에 마태복음 1장이 섞인다.
-    expect(parallel[0].plans.map((plan) => [plan.bookCode, plan.startChapter, plan.endChapter])).toEqual([["GEN", 1, 3]]);
-    expect(parallel[1].plans.map((plan) => plan.bookCode + ":" + plan.startChapter).sort()).toEqual(["GEN:4", "MAT:1"]);
+  it("신약은 6개월까지 빈 날 없이 만들어진다", async () => {
+    const days = await planDays(owner, (await createRoom(owner, { scope: "NEW_TESTAMENT", durationMonths: 6 })).roomId);
+    const preview = previewBiblePlan({ scope: "NEW_TESTAMENT", planType: "SEQUENTIAL", durationMonths: 6, excludeSunday: false, startDateKey: today, books })!;
+    expect(days).toHaveLength(preview.readingDayCount);
+    expect(days.every((day) => day.plans.length > 0)).toBe(true);
+  });
+});
+
+describe("맥체인 방", () => {
+  let roomId: string;
+  let days: PlanDay[];
+  const label = (plan: PlanDay["plans"][number]) =>
+    `${plan.bookCode} ${plan.startChapter}${plan.startVerse ? ":" + plan.startVerse : ""}-${plan.endChapter}${plan.endVerse ? ":" + plan.endVerse : ""}`;
+  const reading = async (date: string) => (await owner.api.get<Reading>(`/api/bible-rooms/${roomId}/reading?date=${date}`)).body;
+
+  beforeAll(async () => {
+    roomId = (await createRoom(owner, { scope: "ALL", planType: "맥체인", durationMonths: 12 })).roomId;
+    days = await planDays(owner, roomId);
+  });
+
+  it("읽기표대로 365일, 하루 네 곳을 표 순서대로 배정한다", async () => {
+    expect(days).toHaveLength(365);
+    expect(days[0].date).toBe(today);
+    expect(days[0].plans.map(label)).toEqual(["GEN 1-1", "MAT 1-1", "EZR 1-1", "ACT 1-1"]);
+    expect(days[8].plans.map(label)).toEqual(["GEN 9-10", "MAT 9-9", "EZR 9-9", "ACT 9-9"]);
+    expect(days[364].plans.map(label)).toEqual(["2CH 36-36", "REV 22-22", "MAL 4-4", "JHN 21-21"]);
+    expect(days[219].plans.map(label)).toEqual(["RUT 1-1", "ACT 26-26", "JER 36-36", "JER 45-45", "PSA 9-9"]);
+  });
+
+  it("본문 읽기 화면도 표 순서대로 장을 보여준다(정경 순서가 아니다)", async () => {
+    const first = await reading(days[0].date);
+    expect(first.chapters.map((chapter) => `${chapter.bookCode}:${chapter.chapter}`)).toEqual(["GEN:1", "MAT:1", "EZR:1", "ACT:1"]);
+    const jeremiah = await reading(days[219].date);
+    expect(jeremiah.chapters.map((chapter) => `${chapter.bookCode}:${chapter.chapter}`)).toEqual(["RUT:1", "ACT:26", "JER:36", "JER:45", "PSA:9"]);
+  });
+
+  it("장의 일부만 읽는 날은 그 절만 내려준다", async () => {
+    // 59일째: 출 11:1-12:21, 60일째: 출 12:22-51
+    expect(days[58].plans.map(label)).toEqual(["EXO 11:1-12:21", "LUK 14-14", "JOB 29-29", "1CO 15-15"]);
+    expect(days[59].plans.map(label)[0]).toBe("EXO 12:22-12:51");
+
+    const verses = async (date: string, bookCode: string, chapter: number) =>
+      (await reading(date)).chapters.find((item) => item.bookCode === bookCode && item.chapter === chapter)?.verses.map((verse) => verse.verse);
+    const all = (count: number, from = 1) => Array.from({ length: count - from + 1 }, (_, index) => from + index);
+
+    expect(await verses(days[58].date, "EXO", 11)).toEqual(all(10));
+    expect(await verses(days[58].date, "EXO", 12)).toEqual(all(21));
+    expect(await verses(days[59].date, "EXO", 12)).toEqual(all(51, 22));
+    // 173일째: 시 119:1-24, 179일째: 시 119:145-176, 131일째: 사 9:8-10:4
+    expect(await verses(days[172].date, "PSA", 119)).toEqual(all(24));
+    expect(await verses(days[178].date, "PSA", 119)).toEqual(all(176, 145));
+    expect(await verses(days[130].date, "ISA", 9)).toEqual(all(21, 8));
+    expect(await verses(days[130].date, "ISA", 10)).toEqual(all(4));
+    // 장 전체를 읽는 날은 그대로 전부 내려준다.
+    expect(await verses(days[0].date, "GEN", 1)).toEqual(all(31));
+  });
+
+  it("두 번 읽는 장의 묵상은 쓴 날과 가까운 날의 플랜으로 잡힌다", async () => {
+    const matthewDays = days.filter((day) => day.plans.some((plan) => plan.bookCode === "MAT" && plan.startChapter <= 1 && plan.endChapter >= 1)).map((day) => day.date);
+    expect(matthewDays).toHaveLength(2);
+    expect(matthewDays[0]).toBe(today);
+
+    const path = `/api/bible-rooms/${roomId}/reflections`;
+    const created = await owner.api.post<{ reflectionId: string; reflection: Reflection }>(path, { bookCode: "MAT", chapter: 1, verses: [1, 2], content: "첫 번째 읽기" });
+    expect(created.status).toBe(200);
+    expect(created.body.reflection.planDate).toBe(today);
+
+    const flags = async () => Object.fromEntries((await planDays(owner, roomId)).filter((day) => matthewDays.includes(day.date)).map((day) => [day.date, day.hasReflection]));
+    expect(await flags()).toEqual({ [matthewDays[0]]: true, [matthewDays[1]]: false });
+
+    // 두 번째로 읽는 날에 쓴 것으로 바꾸면 그 날의 나눔으로 잡힌다.
+    await prisma.bibleReflection.update({ where: { id: created.body.reflectionId }, data: { createdAt: new Date(matthewDays[1] + "T03:00:00.000Z") } });
+    expect(await flags()).toEqual({ [matthewDays[0]]: false, [matthewDays[1]]: true });
+    const feed = await owner.api.get<{ reflections: Reflection[] }>(path);
+    expect(feed.body.reflections.find((item) => item.id === created.body.reflectionId)?.planDate).toBe(matthewDays[1]);
   });
 });
 

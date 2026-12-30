@@ -1,0 +1,7 @@
+-- AlterEnum
+ALTER TYPE "BiblePlanType" ADD VALUE IF NOT EXISTS '역사순';
+
+-- AlterTable
+ALTER TABLE "BiblePlan" ADD COLUMN "startVerse" INTEGER,
+ADD COLUMN "endVerse" INTEGER,
+ADD COLUMN "sortOrder" INTEGER NOT NULL DEFAULT 0;

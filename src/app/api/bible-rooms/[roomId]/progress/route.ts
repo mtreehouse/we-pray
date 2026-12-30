@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { parseDateKey, startOfUtcDay, todayDateKey, toDateKey } from "@/lib/bible-plan";
 import { requireBibleRoomMember, requireNickname } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { findReflectionPlanDate } from "@/lib/bible-plan-orders";
 
 type Params = {
   params: Promise<{ roomId: string }>;
@@ -30,7 +31,7 @@ async function buildProgressSummary(roomId: string) {
     }),
     prisma.bibleReflection.findMany({
       where: { roomId, deletedAt: null },
-      select: { userId: true, bookCode: true, chapter: true }
+      select: { userId: true, bookCode: true, chapter: true, createdAt: true }
     })
   ]);
 
@@ -43,12 +44,8 @@ async function buildProgressSummary(roomId: string) {
   const reflectionKeys = new Set<string>();
 
   for (const reflection of reflections) {
-    const plan = planRows.find((item) =>
-      item.bookCode === reflection.bookCode
-      && item.startChapter <= reflection.chapter
-      && item.endChapter >= reflection.chapter
-    );
-    if (plan) reflectionKeys.add(`${reflection.userId}:${toDateKey(plan.readingDate)}`);
+    const planDate = findReflectionPlanDate(planRows, reflection);
+    if (planDate) reflectionKeys.add(`${reflection.userId}:${toDateKey(planDate)}`);
   }
 
   let earnedTotal = 0;

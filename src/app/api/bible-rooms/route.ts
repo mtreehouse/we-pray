@@ -7,6 +7,7 @@ import { hashPassword } from "@/lib/password";
 import { requireNickname } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { validateBibleRoomInput } from "@/lib/validation";
+import { validatePlanOptions } from "@/lib/bible-plan-orders";
 
 export async function GET() {
   const user = await requireNickname();
@@ -85,7 +86,10 @@ export async function POST(req: Request) {
     planType: planType ?? undefined,
     durationMonths
   });
-  const error = inputError ?? validatePlanStartDate(startDate);
+  const error =
+    inputError
+    ?? validatePlanStartDate(startDate)
+    ?? validatePlanOptions({ scope: scope!, planType: planType!, durationMonths, excludeSunday: Boolean(body.excludeSunday) });
 
   if (error) {
     return NextResponse.json({ error }, { status: 400 });

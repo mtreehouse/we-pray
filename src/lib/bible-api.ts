@@ -13,6 +13,7 @@ export function normalizeBiblePlanType(value: unknown) {
   if (value === BiblePlanType.SEQUENTIAL || value === "정주행") return BiblePlanType.SEQUENTIAL;
   if (value === BiblePlanType.CHRONOLOGICAL || value === "연대기순") return BiblePlanType.CHRONOLOGICAL;
   if (value === BiblePlanType.PARALLEL || value === "병행") return BiblePlanType.PARALLEL;
+  if (value === BiblePlanType.HISTORICAL || value === "역사순") return BiblePlanType.HISTORICAL;
   if (value === MCHEYNE_PLAN_TYPE || value === "MCHEYNE" || value === "맥체인" || value === "M\'Cheyne" || value === "M’Cheyne") {
     return MCHEYNE_PLAN_TYPE;
   }

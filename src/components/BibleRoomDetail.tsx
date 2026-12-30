@@ -35,6 +35,7 @@ import { APP_DARK_MODE_STORAGE_KEY } from "@/lib/ui-settings";
 import { verseContentLabel, verseContentText, visibleVerses } from "@/lib/verse-content";
 import { noBrowserInputSuggestions, noBrowserPasswordSuggestions } from "@/lib/browser-input";
 import { formatVerseNumbers, reflectionPassageParts, reflectionPassageText, reflectionVerseCitation, type ReflectionVerseItem } from "@/lib/reflection-verses";
+import { formatPlanSegment } from "@/lib/bible-plan-orders";
 
 type RoomMember = {
   id: string;
@@ -63,6 +64,8 @@ type PlanRange = {
   bookName?: string;
   startChapter: number;
   endChapter: number;
+  startVerse?: number | null;
+  endVerse?: number | null;
 };
 
 type PlanDay = {
@@ -180,6 +183,8 @@ const planTypeLabels: Record<string, string> = {
   CHRONOLOGICAL: "연대기순",
   PARALLEL: "병행",
   MCHEYNE: "맥체인",
+  HISTORICAL: "역사순",
+  역사순: "역사순",
   정주행: "정주행",
   연대기순: "연대기순",
   병행: "병행",
@@ -3265,7 +3270,7 @@ function PlanTab({
           <div className="grid gap-2">
             {selectedDay.plans.map((plan) => (
               <div key={plan.id} className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                {plan.bookName ?? plan.bookCode} {plan.startChapter === plan.endChapter ? `${plan.startChapter}장` : `${plan.startChapter}-${plan.endChapter}장`}
+                {plan.bookName ?? plan.bookCode} {formatPlanSegment(plan)}
               </div>
             ))}
           </div>

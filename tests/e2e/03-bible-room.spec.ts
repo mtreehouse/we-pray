@@ -71,7 +71,7 @@ test.describe("Bible Room 생성 팝업", () => {
     if (await page.getByRole("heading", { name: "통독 방식 안내" }).isVisible()) {
       await page.getByRole("heading", { name: "통독 방식 안내" }).locator("..").getByRole("button").click();
     }
-    await page.getByRole("button", { name: "맥체인", exact: true }).click();
+    await page.getByRole("button", { name: "연대기순", exact: true }).click();
     await page.getByRole("button", { name: "정주행", exact: true }).click();
 
     // 필수 입력이 비면 만들어지지 않는다.
@@ -89,6 +89,108 @@ test.describe("Bible Room 생성 팝업", () => {
     expect(room).toMatchObject({ title, scope: "NEW_TESTAMENT", durationMonths: 1, excludeSunday: false, planType: "SEQUENTIAL" });
     expect(room.plans[0].readingDate.toISOString().slice(0, 10)).toBe(startKey);
     expect(room.plans.at(-1)!.readingDate.toISOString().slice(0, 10)).toBe(planEndDate(startKey, 1));
+    await context.close();
+  });
+});
+
+test.describe("Bible Room 통독 방식", () => {
+  test("방식에 따라 고를 수 없는 범위·기간이 잠기고, 맥체인 방은 읽기표대로 만들어진다", async ({ browser }) => {
+    const { page, user, context } = await loginAsNewUser(browser);
+    await page.goto("/bible-room");
+    await page.getByRole("button", { name: "성경방 생성" }).click();
+
+    const scope = (name: string) => page.getByRole("button", { name, exact: true });
+    const duration = page.getByRole("combobox", { name: "통독 기간" });
+    const sunday = page.getByRole("checkbox");
+    const preview = page.locator("div", { hasText: /읽는 날 [\d,]+일/ }).last();
+    const create = page.getByRole("button", { name: "생성", exact: true });
+
+    // 다섯 가지 방식이 모두 보인다.
+    for (const name of ["정주행", "연대기순", "역사순", "병행", "맥체인"]) await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+    await expect(duration).toHaveValue("12");
+
+    // 신약은 12개월이면 읽을 본문이 없는 날이 생기므로 6개월로 줄고, 12개월은 고를 수 없다.
+    await scope("신약").click();
+    await expect(duration).toHaveValue("6");
+    await expect(duration.locator('option[value="12"]')).toBeDisabled();
+    await expect(duration.locator('option[value="6"]')).toBeEnabled();
+    await expect(create).toBeEnabled();
+
+    // 병행: 범위가 전체로 바뀌고 구약/신약은 고를 수 없다.
+    await page.getByRole("button", { name: "병행", exact: true }).click();
+    await expect(scope("전체")).toHaveAttribute("aria-pressed", "true");
+    await expect(scope("구약")).toBeDisabled();
+    await expect(scope("신약")).toBeDisabled();
+    await expect(duration).toBeEnabled();
+    await expect(page.getByText("병행은 전체 범위에서만 선택할 수 있습니다.")).toBeVisible();
+
+    // 역사순: 다시 모두 고를 수 있다.
+    await page.getByRole("button", { name: "역사순", exact: true }).click();
+    await expect(scope("구약")).toBeEnabled();
+    await duration.selectOption("3");
+    await sunday.check();
+
+    // 맥체인: 전체·12개월·매일로 고정된다.
+    await page.getByRole("button", { name: "맥체인", exact: true }).click();
+    await expect(scope("전체")).toHaveAttribute("aria-pressed", "true");
+    await expect(scope("구약")).toBeDisabled();
+    await expect(duration).toBeDisabled();
+    await expect(duration).toHaveValue("12");
+    await expect(sunday).toBeDisabled();
+    await expect(sunday).not.toBeChecked();
+    await expect(page.getByText("맥체인은 전체 범위를 12개월 동안 매일 읽는 방식으로만 만들 수 있습니다.")).toBeVisible();
+    await expect(preview).toContainText("읽는 날 365일");
+    await expect(preview).toContainText("하루 4~7장");
+
+    // 통독 방식 안내에 역사순 설명이 있다.
+    await page.getByRole("button", { name: "통독 방식 설명" }).click();
+    await expect(page.getByRole("heading", { name: "역사순", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    if (await page.getByRole("heading", { name: "통독 방식 안내" }).isVisible()) {
+      await page.getByRole("heading", { name: "통독 방식 안내" }).locator("..").getByRole("button").click();
+    }
+
+    const title = unique("맥체인방");
+    await page.getByPlaceholder("방 제목").fill(title);
+    await page.getByPlaceholder("방 설명").fill("맥체인 테스트");
+    await page.getByPlaceholder("입장 비밀번호").fill("pw-" + unique());
+    await create.click();
+    await expect(page).toHaveURL(/\/bible-room\/[^/]+$/);
+
+    const room = await prisma.bibleRoom.findFirstOrThrow({ where: { creatorUserId: user.id } });
+    expect(room).toMatchObject({ title, scope: "ALL", durationMonths: 12, excludeSunday: false, planType: "MCHEYNE" });
+    expect(await prisma.biblePlan.groupBy({ by: ["readingDate"], where: { roomId: room.id } })).toHaveLength(365);
+
+    // 읽기 화면은 표 순서(창세기 → 마태복음 → 에스라 → 사도행전)로 넘어간다.
+    const picker = page.getByRole("button", { name: "오늘 플랜의 장 목록 열기" });
+    for (const chapter of ["창세기 1장", "마태복음 1장", "에스라 1장", "사도행전 1장"]) {
+      await expect(picker).toContainText(chapter);
+      if (chapter !== "사도행전 1장") await page.getByRole("button", { name: "다음 장", exact: true }).first().click();
+    }
+
+    // 플랜 탭에도 같은 순서로 나온다.
+    await page.getByRole("button", { name: "플랜", exact: true }).click();
+    const todayPlans = page.locator("div.rounded-lg.bg-slate-50", { hasText: /\d+장$/ });
+    await expect(todayPlans).toHaveText(["창세기 1장", "마태복음 1장", "에스라 1장", "사도행전 1장"]);
+
+    // 장의 일부만 읽는 날(59일째)의 플랜은 절 범위로 표시된다.
+    const partialDay = (await prisma.biblePlan.findFirstOrThrow({ where: { roomId: room.id, bookCode: "EXO", startVerse: 1, endVerse: 21 } })).readingDate;
+    await prisma.biblePlan.updateMany({ where: { roomId: room.id, readingDate: partialDay }, data: { readingDate: new Date("1999-01-01T00:00:00.000Z") } });
+    await prisma.biblePlan.deleteMany({ where: { roomId: room.id, readingDate: new Date(kstDateKey(0) + "T00:00:00.000Z") } });
+    await prisma.biblePlan.updateMany({ where: { roomId: room.id, readingDate: new Date("1999-01-01T00:00:00.000Z") }, data: { readingDate: new Date(kstDateKey(0) + "T00:00:00.000Z") } });
+    await page.reload();
+    await page.getByRole("button", { name: "플랜", exact: true }).click();
+    await expect(page.getByText("출애굽기 11:1-12:21", { exact: true })).toBeVisible();
+    await expect(todayPlans).toHaveText(["누가복음 14장", "욥기 29장", "고린도전서 15장"]);
+
+    // 그날 본문 화면에는 출애굽기 12장이 21절까지만 나온다.
+    await page.getByRole("button", { name: "성경", exact: true }).click();
+    await expect(picker).toContainText("출애굽기 11장");
+    await page.getByRole("button", { name: "다음 장", exact: true }).first().click();
+    await expect(picker).toContainText("출애굽기 12장");
+    await expect(page.locator("[data-verse]")).toHaveCount(21);
+    await expect(page.locator('[data-verse="21"]')).toBeVisible();
+    await expect(page.locator('[data-verse="22"]')).toHaveCount(0);
     await context.close();
   });
 });

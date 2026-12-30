@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { validateBibleReflection } from "@/lib/validation";
 import { toDateKey } from "@/lib/bible-plan";
 import { normalizeVerseNumbers, reflectionVerseContents, reflectionVerseFilter, reflectionVerseKey, reflectionVerseNumbers } from "@/lib/reflection-verses";
+import { findReflectionPlanDate } from "@/lib/bible-plan-orders";
 
 type Params = {
   params: Promise<{ roomId: string }>;
@@ -11,15 +12,10 @@ type Params = {
 
 function findPlanDate(
   plans: Array<{ readingDate: Date; bookCode: string; startChapter: number; endChapter: number }>,
-  reflection: { bookCode: string; chapter: number }
+  reflection: { bookCode: string; chapter: number; createdAt: Date }
 ) {
-  const plan = plans.find((item) =>
-    item.bookCode === reflection.bookCode
-    && item.startChapter <= reflection.chapter
-    && item.endChapter >= reflection.chapter
-  );
-
-  return plan ? toDateKey(plan.readingDate) : null;
+  const planDate = findReflectionPlanDate(plans, reflection);
+  return planDate ? toDateKey(planDate) : null;
 }
 
 function createReactionSummary(
@@ -205,18 +201,19 @@ export async function POST(req: Request, { params }: Params) {
 
   const verse = selectedVerses[0];
 
-  const planExists = await prisma.biblePlan.findFirst({
+  const matchingPlans = await prisma.biblePlan.findMany({
     where: {
       roomId,
       bookCode: verse.bookCode,
       startChapter: { lte: verse.chapter },
       endChapter: { gte: verse.chapter }
     },
-    select: { id: true, readingDate: true },
-    orderBy: { readingDate: "asc" }
+    select: { readingDate: true, bookCode: true, startChapter: true, endChapter: true }
   });
+  // 같은 장을 두 번 읽는 방식에서는 오늘과 가까운 날의 플랜으로 본다.
+  const planDate = findReflectionPlanDate(matchingPlans, { bookCode: verse.bookCode, chapter: verse.chapter, createdAt: new Date() });
 
-  if (!planExists) {
+  if (!planDate) {
     return NextResponse.json({ error: "이 성경방의 통독 플랜에 포함되지 않은 구절입니다." }, { status: 400 });
   }
 
@@ -244,7 +241,7 @@ export async function POST(req: Request, { params }: Params) {
       verses: verseNumbers,
       verseContent: verse.content,
       verseContents: selectedVerses.map((item) => ({ verse: item.verse, content: item.content })),
-      planDate: toDateKey(planExists.readingDate),
+      planDate: toDateKey(planDate),
       content,
       createdAt: new Date().toISOString(),
       userId: user.id,

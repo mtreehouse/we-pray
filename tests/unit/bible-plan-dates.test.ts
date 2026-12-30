@@ -4,7 +4,7 @@ import {
   createReadingDates,
   dailySliceRange,
   MAX_START_DATE_OFFSET_DAYS,
-  MCHEYNE_TRACK_BOOK_ORDERS,
+  addUtcMonths,
   parseDateKey,
   previewBiblePlan,
   startOfUtcDay,
@@ -17,7 +17,8 @@ import {
   FIXTURE_BOOKS,
   FIXTURE_NEW_TESTAMENT_CHAPTERS,
   FIXTURE_OLD_TESTAMENT_CHAPTERS,
-  FIXTURE_TOTAL_CHAPTERS
+  FIXTURE_TOTAL_CHAPTERS,
+  FULL_BIBLE_BOOKS
 } from "../helpers/bible-fixture";
 
 afterEach(() => {
@@ -90,6 +91,27 @@ describe("createReadingDates", () => {
   it("12개월이면 평년 365일, 윤일을 포함하면 366일", () => {
     expect(createReadingDates(parseDateKey("2027-01-01")!, 12, false)).toHaveLength(365);
     expect(createReadingDates(parseDateKey("2028-01-01")!, 12, false)).toHaveLength(366);
+  });
+
+  it.each([
+    ["2027-01-31", 1, "2027-02-28"],
+    ["2027-01-30", 1, "2027-02-28"],
+    ["2027-01-29", 1, "2027-02-28"],
+    ["2027-01-28", 1, "2027-02-28"],
+    ["2028-01-31", 1, "2028-02-29"],
+    ["2027-08-31", 6, "2028-02-29"],
+    ["2027-03-31", 1, "2027-04-30"],
+    ["2027-12-15", 2, "2028-02-15"],
+    ["2028-02-29", 12, "2029-02-28"],
+    ["2027-01-15", 1, "2027-02-15"]
+  ])("addUtcMonths: %s + %d개월 = %s (없는 날짜는 말일로 맞춘다)", (start, months, expected) => {
+    expect(toDateKey(addUtcMonths(parseDateKey(start)!, months))).toBe(expected);
+  });
+
+  it("월말에 시작해도 종료일이 다음다음 달로 넘어가지 않는다", () => {
+    const dates = createReadingDates(parseDateKey("2027-01-31")!, 1, false);
+    expect(toDateKey(dates[0])).toBe("2027-01-31");
+    expect(toDateKey(dates.at(-1)!)).toBe("2027-02-27");
   });
 
   it("달 중간에서 시작해도 다음 달 같은 날 전날에 끝난다", () => {
@@ -224,19 +246,33 @@ describe("previewBiblePlan", () => {
     expect(previewBiblePlan({ ...base, scope: "ALL" })?.chapters?.total).toBe(FIXTURE_TOTAL_CHAPTERS);
   });
 
-  it("정주행·연대기순·병행은 순서만 다르고 총 장수와 하루 분량이 같다", () => {
+  it("정주행·연대기순·역사순은 순서만 다르고 총 장수와 하루 분량이 같다", () => {
     const sequential = previewBiblePlan(base);
     expect(previewBiblePlan({ ...base, planType: "CHRONOLOGICAL" })).toEqual(sequential);
-    expect(previewBiblePlan({ ...base, planType: "PARALLEL" })).toEqual(sequential);
+    expect(previewBiblePlan({ ...base, planType: "HISTORICAL" })).toEqual(sequential);
   });
 
-  it("맥체인은 트랙에 중복으로 들어간 책만큼 총 장수가 늘어난다", () => {
-    const chapterCount = new Map(FIXTURE_BOOKS.map((book) => [book.bookCode, book.chapterCount]));
-    const expectedTotal = MCHEYNE_TRACK_BOOK_ORDERS.flat().reduce((sum, code) => sum + (chapterCount.get(code) ?? 0), 0);
-    const preview = previewBiblePlan({ ...base, planType: "MCHEYNE" });
+  it("병행은 구약과 신약을 따로 나눠 더한다", () => {
+    const preview = previewBiblePlan({ ...base, planType: "PARALLEL", durationMonths: 1 });
+    expect(preview?.chapters).toEqual({
+      total: FIXTURE_TOTAL_CHAPTERS,
+      minPerDay: Math.floor(FIXTURE_OLD_TESTAMENT_CHAPTERS / 31) + Math.floor(FIXTURE_NEW_TESTAMENT_CHAPTERS / 31),
+      maxPerDay: Math.ceil(FIXTURE_OLD_TESTAMENT_CHAPTERS / 31) + Math.ceil(FIXTURE_NEW_TESTAMENT_CHAPTERS / 31)
+    });
+  });
 
-    expect(preview?.chapters?.total).toBe(expectedTotal);
-    expect(expectedTotal).toBeGreaterThan(FIXTURE_TOTAL_CHAPTERS);
+  it("맥체인은 읽기표대로 365일, 하루 4~7장이다", () => {
+    const preview = previewBiblePlan({ ...base, planType: "MCHEYNE", books: FULL_BIBLE_BOOKS });
+    expect(preview).toMatchObject({ startDateKey: "2027-01-01", endDateKey: "2027-12-31", readingDayCount: 365 });
+    expect(preview?.chapters).toMatchObject({ minPerDay: 4, maxPerDay: 7 });
+    // 구약 929장 한 번 + 신약 260장과 시편 150편 두 번 = 1,599장. 나눠 읽는 장은 읽는 날마다 세므로 그보다 조금 많다.
+    expect(preview?.chapters?.total).toBeGreaterThanOrEqual(1599);
+    expect(preview?.chapters?.total).toBeLessThan(1650);
+  });
+
+  it("맥체인은 윤일이 끼어도 365일째에 끝난다", () => {
+    const preview = previewBiblePlan({ ...base, planType: "MCHEYNE", startDateKey: "2027-03-01", books: FULL_BIBLE_BOOKS });
+    expect(preview).toMatchObject({ endDateKey: "2028-02-28", readingDayCount: 365 });
   });
 
   it("주일 제외면 읽는 날이 줄고 종료일이 일요일이 아니다", () => {

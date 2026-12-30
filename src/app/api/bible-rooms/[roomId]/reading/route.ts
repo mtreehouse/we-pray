@@ -3,6 +3,7 @@ import { parseDateKey, toDateKey } from "@/lib/bible-plan";
 import { requireBibleRoomMember, requireNickname } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { reflectionVerseNumbers } from "@/lib/reflection-verses";
+import { segmentIncludesVerse } from "@/lib/bible-plan-orders";
 
 type Params = {
   params: Promise<{ roomId: string }>;
@@ -34,9 +35,11 @@ export async function GET(req: Request, { params }: Params) {
       id: true,
       bookCode: true,
       startChapter: true,
-      endChapter: true
+      endChapter: true,
+      startVerse: true,
+      endVerse: true
     },
-    orderBy: [{ bookCode: "asc" }, { startChapter: "asc" }]
+    orderBy: [{ sortOrder: "asc" }, { bookCode: "asc" }, { startChapter: "asc" }]
   });
 
   if (plans.length === 0) {
@@ -103,7 +106,14 @@ export async function GET(req: Request, { params }: Params) {
     }>;
   }>();
 
+  // 장의 일부만 읽는 날에는 그 절만 보여주고, 장은 플랜에 적힌 순서대로 늘어놓는다.
+  const planOf = (bookCode: string, chapter: number) =>
+    plans.findIndex((plan) => plan.bookCode === bookCode && plan.startChapter <= chapter && plan.endChapter >= chapter);
+
   for (const verse of verses) {
+    const plan = plans[planOf(verse.bookCode, verse.chapter)];
+    if (plan && !segmentIncludesVerse(plan, verse.chapter, verse.verse)) continue;
+
     const chapterKey = `${verse.bookCode}:${verse.chapter}`;
     const grouped = chapterMap.get(chapterKey) ?? {
       bookCode: verse.bookCode,
@@ -126,5 +136,8 @@ export async function GET(req: Request, { params }: Params) {
     date: toDateKey(readingDate),
     plans,
     chapters: [...chapterMap.values()]
+      .map((chapter, index) => ({ chapter, index, plan: planOf(chapter.bookCode, chapter.chapter) }))
+      .sort((a, b) => a.plan - b.plan || a.index - b.index)
+      .map((item) => item.chapter)
   });
 }

@@ -34,6 +34,7 @@ enum BiblePlanType {
   CHRONOLOGICAL @map("연대기순")
   PARALLEL      @map("병행")
   MCHEYNE       @map("맥체인")
+  HISTORICAL    @map("역사순")
 }
 
 enum BibleReflectionReactionType {
@@ -234,6 +235,11 @@ model BiblePlan {
   bookCode     String
   startChapter Int
   endChapter   Int
+  // 장의 일부만 읽을 때의 절 범위. startVerse 는 startChapter 에, endVerse 는 endChapter 에 적용된다.
+  startVerse   Int?
+  endVerse     Int?
+  // 그날 읽는 순서
+  sortOrder    Int      @default(0)
 
   room BibleRoom @relation(fields: [roomId], references: [id])
 

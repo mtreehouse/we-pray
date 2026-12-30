@@ -1,6 +1,14 @@
 import { BiblePlanType, BibleScope, Prisma } from "@prisma/client";
 
-import { createReadingDates, dailySliceRange, MCHEYNE_TRACK_BOOK_ORDERS } from "@/lib/bible-plan-dates";
+import { createReadingDates, dailySliceRange } from "@/lib/bible-plan-dates";
+import {
+  MCHEYNE_DAY_COUNT,
+  mcheyneDaySegments,
+  orderHistorically,
+  PLAN_EMPTY_DAY_ERROR,
+  validatePlanOptions,
+  type BiblePlanSegment
+} from "@/lib/bible-plan-orders";
 
 export {
   createReadingDates,
@@ -26,6 +34,11 @@ type BiblePlanCreateRow = {
   bookCode: string;
   startChapter: number;
   endChapter: number;
+  /** 장의 일부만 읽을 때의 절 범위. startVerse 는 startChapter 에, endVerse 는 endChapter 에 적용된다. */
+  startVerse: number | null;
+  endVerse: number | null;
+  /** 그날 읽는 순서. */
+  sortOrder: number;
 };
 
 const CHRONOLOGICAL_BOOK_ORDER = [
@@ -107,7 +120,7 @@ function scopeWhere(scope: BibleScope): Prisma.BibleVerseWhereInput {
   return {};
 }
 
-function orderChapters(chapters: BibleChapterRef[], planType: BiblePlanType, scope: BibleScope) {
+function orderChapters(chapters: BibleChapterRef[], planType: BiblePlanType) {
   const canonical = [...chapters].sort(
     (a, b) => a.bookNumber - b.bookNumber || a.chapter - b.chapter
   );
@@ -120,83 +133,52 @@ function orderChapters(chapters: BibleChapterRef[], planType: BiblePlanType, sco
     });
   }
 
-  if (planType === BiblePlanType.PARALLEL && scope === BibleScope.ALL) {
-    const oldTestament = canonical.filter((chapter) => chapter.bookNumber <= 39);
-    const newTestament = canonical.filter((chapter) => chapter.bookNumber >= 40);
-    const interleaved: BibleChapterRef[] = [];
-    let oldIndex = 0;
-    let newIndex = 0;
+  if (planType === BiblePlanType.HISTORICAL) return orderHistorically(canonical);
 
-    while (oldIndex < oldTestament.length || newIndex < newTestament.length) {
-      for (let count = 0; count < 3 && oldIndex < oldTestament.length; count += 1) {
-        interleaved.push(oldTestament[oldIndex]);
-        oldIndex += 1;
-      }
-
-      if (newIndex < newTestament.length) {
-        interleaved.push(newTestament[newIndex]);
-        newIndex += 1;
-      }
-    }
-
-    return interleaved;
-  }
-
+  // 병행의 날짜별 배정은 buildBiblePlanRows 가 구약·신약을 따로 나눠서 한다. 여기서는 정경 순서만 돌려준다.
   return canonical;
 }
 
-function compactDailyChapters(roomId: string, readingDate: Date, chapters: BibleChapterRef[]) {
-  const rows: BiblePlanCreateRow[] = [];
+function toRows(roomId: string, readingDate: Date, segments: BiblePlanSegment[]): BiblePlanCreateRow[] {
+  return segments.map((segment, index) => ({
+    roomId,
+    readingDate,
+    bookCode: segment.bookCode,
+    startChapter: segment.startChapter,
+    endChapter: segment.endChapter,
+    startVerse: segment.startVerse ?? null,
+    endVerse: segment.endVerse ?? null,
+    sortOrder: index
+  }));
+}
+
+/** 그날 읽을 장들을 이어진 구간끼리 묶는다(창 1, 창 2, 창 3 → 창 1-3). */
+function compactDailyChapters(chapters: BibleChapterRef[]) {
+  const segments: BiblePlanSegment[] = [];
 
   for (const chapter of chapters) {
-    const previous = rows[rows.length - 1];
+    const previous = segments[segments.length - 1];
     if (previous?.bookCode === chapter.bookCode && previous.endChapter + 1 === chapter.chapter) {
       previous.endChapter = chapter.chapter;
       continue;
     }
 
-    rows.push({
-      roomId,
-      readingDate,
-      bookCode: chapter.bookCode,
-      startChapter: chapter.chapter,
-      endChapter: chapter.chapter
-    });
+    segments.push({ bookCode: chapter.bookCode, startChapter: chapter.chapter, endChapter: chapter.chapter });
   }
 
-  return rows;
+  return segments;
 }
 
-function chaptersByBookOrder(chapters: BibleChapterRef[], bookCodes: string[]) {
-  const chapterMap = new Map<string, BibleChapterRef[]>();
-
-  for (const chapter of chapters) {
-    const bookChapters = chapterMap.get(chapter.bookCode) ?? [];
-    bookChapters.push(chapter);
-    chapterMap.set(chapter.bookCode, bookChapters);
-  }
-
-  return bookCodes.flatMap((bookCode) => chapterMap.get(bookCode) ?? []);
-}
-
+/** 맥체인: 정해진 읽기표를 시작일부터 하루씩 배정한다. 본문 데이터에 없는 장은 뺀다. */
 function buildMcheynePlanRows(roomId: string, readingDates: Date[], chapters: BibleChapterRef[]) {
-  const canonical = [...chapters].sort(
-    (a, b) => a.bookNumber - b.bookNumber || a.chapter - b.chapter
-  );
-  const tracks = MCHEYNE_TRACK_BOOK_ORDERS
-    .map((bookCodes) => chaptersByBookOrder(canonical, bookCodes))
-    .filter((track) => track.length > 0);
-
+  const available = new Set(chapters.map((chapter) => `${chapter.bookCode}:${chapter.chapter}`));
   const rows: BiblePlanCreateRow[] = [];
 
-  for (let dayIndex = 0; dayIndex < readingDates.length; dayIndex += 1) {
-    const dailyChapters = tracks.flatMap((track) => {
-      const { start, end } = dailySliceRange(dayIndex, track.length, readingDates.length);
-      return track.slice(start, end);
-    });
-
-    if (dailyChapters.length === 0) continue;
-    rows.push(...compactDailyChapters(roomId, readingDates[dayIndex], dailyChapters));
+  for (let dayIndex = 0; dayIndex < Math.min(readingDates.length, MCHEYNE_DAY_COUNT); dayIndex += 1) {
+    const segments = mcheyneDaySegments(dayIndex).filter(
+      (segment) => available.has(`${segment.bookCode}:${segment.startChapter}`) && available.has(`${segment.bookCode}:${segment.endChapter}`)
+    );
+    rows.push(...toRows(roomId, readingDates[dayIndex], segments));
   }
 
   return rows;
@@ -213,7 +195,7 @@ export async function getBibleChapters(
     orderBy: [{ bookNumber: "asc" }, { chapter: "asc" }]
   });
 
-  return orderChapters(chapters, planType, scope);
+  return orderChapters(chapters, planType);
 }
 
 export async function buildBiblePlanRows(
@@ -227,6 +209,9 @@ export async function buildBiblePlanRows(
     startDate?: Date;
   }
 ) {
+  const optionError = validatePlanOptions(input);
+  if (optionError) throw new Error(optionError);
+
   const readingDates = createReadingDates(
     input.startDate ?? new Date(),
     input.durationMonths,
@@ -246,14 +231,23 @@ export async function buildBiblePlanRows(
     return buildMcheynePlanRows(input.roomId, readingDates, chapters);
   }
 
+  // 병행은 구약과 신약을 각각 기간 전체에 고르게 나눠 날마다 함께 읽는다. 그 외 방식은 한 줄로 나눈다.
+  const tracks = (
+    input.planType === BiblePlanType.PARALLEL
+      ? [chapters.filter((chapter) => chapter.bookNumber <= 39), chapters.filter((chapter) => chapter.bookNumber >= 40)]
+      : [chapters]
+  ).filter((track) => track.length > 0);
   const rows: BiblePlanCreateRow[] = [];
 
   for (let dayIndex = 0; dayIndex < readingDates.length; dayIndex += 1) {
-    const { start, end } = dailySliceRange(dayIndex, chapters.length, readingDates.length);
-    const dailyChapters = chapters.slice(start, end);
+    const segments = tracks.flatMap((track) => {
+      const { start, end } = dailySliceRange(dayIndex, track.length, readingDates.length);
+      return compactDailyChapters(track.slice(start, end));
+    });
 
-    if (dailyChapters.length === 0) continue;
-    rows.push(...compactDailyChapters(input.roomId, readingDates[dayIndex], dailyChapters));
+    // 장 수보다 날짜가 많으면 읽을 본문이 없는 날이 생긴다. 그런 기간은 받지 않는다.
+    if (segments.length === 0) throw new Error(PLAN_EMPTY_DAY_ERROR);
+    rows.push(...toRows(input.roomId, readingDates[dayIndex], segments));
   }
 
   return rows;

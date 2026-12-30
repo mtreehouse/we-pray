@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireBibleRoomMember, requireNickname } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { toDateKey } from "@/lib/bible-plan";
+import { findReflectionPlanDate } from "@/lib/bible-plan-orders";
 
 type Params = {
   params: Promise<{ roomId: string }>;
@@ -24,9 +25,11 @@ export async function GET(_req: Request, { params }: Params) {
         readingDate: true,
         bookCode: true,
         startChapter: true,
-        endChapter: true
+        endChapter: true,
+        startVerse: true,
+        endVerse: true
       },
-      orderBy: [{ readingDate: "asc" }, { id: "asc" }]
+      orderBy: [{ readingDate: "asc" }, { sortOrder: "asc" }, { id: "asc" }]
     }),
     prisma.bibleProgress.findMany({
       where: { roomId, userId: user.id, isCompleted: true },
@@ -34,7 +37,7 @@ export async function GET(_req: Request, { params }: Params) {
     }),
     prisma.bibleReflection.findMany({
       where: { roomId, userId: user.id, deletedAt: null },
-      select: { bookCode: true, chapter: true }
+      select: { bookCode: true, chapter: true, createdAt: true }
     })
   ]);
 
@@ -56,12 +59,8 @@ export async function GET(_req: Request, { params }: Params) {
   }
 
   for (const reflection of myReflections) {
-    const plan = plans.find((item) =>
-      item.bookCode === reflection.bookCode
-      && item.startChapter <= reflection.chapter
-      && item.endChapter >= reflection.chapter
-    );
-    if (plan) reflectedDates.add(toDateKey(plan.readingDate));
+    const planDate = findReflectionPlanDate(plans, reflection);
+    if (planDate) reflectedDates.add(toDateKey(planDate));
   }
 
   return NextResponse.json({
@@ -74,7 +73,9 @@ export async function GET(_req: Request, { params }: Params) {
         bookCode: item.bookCode,
         bookName: bookNameByCode.get(item.bookCode) ?? item.bookCode,
         startChapter: item.startChapter,
-        endChapter: item.endChapter
+        endChapter: item.endChapter,
+        startVerse: item.startVerse,
+        endVerse: item.endVerse
       }))
     }))
   });
