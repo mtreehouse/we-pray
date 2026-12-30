@@ -1,7 +1,10 @@
 export const PRAY_NEWS_CONTENT_HTML_LIMIT = 2_500_000;
 
 const URL_PATTERN = /(https?:\/\/[^\s<]+)/g;
-const TAG_PATTERN = /<\/?\s*([a-zA-Z0-9]+)(?:\s[^>]*)?>/g;
+// "<" 바로 뒤에 영문자로 시작하는 이름이 와야 태그로 본다. "1 < 2 ... >" 같은 일반 글의 부등호는 태그가 아니다.
+const TAG_PATTERN = /<\/?[a-zA-Z][a-zA-Z0-9]*(?:\s[^<>]*)?\/?>/g;
+// 완결된 태그 하나, 또는 태그가 되지 못한 "<" 하나.
+const TAG_OR_STRAY_LT_PATTERN = /<\/?[a-zA-Z][^<>]*>|</g;
 
 const ALLOWED_TAGS = new Set([
   "a",
@@ -224,8 +227,11 @@ export function sanitizePrayNewsHtml(value: string) {
     .replace(/<object[\s\S]*?<\/object>/gi, "")
     .replace(/<embed[\s\S]*?<\/embed>/gi, "")
     .replace(/<svg[\s\S]*?<\/svg>/gi, "")
-    .replace(/<[^>]*>/g, (tag) => {
-      const match = tag.match(/^<\/?\s*([a-zA-Z0-9]+)/);
+    .replace(TAG_OR_STRAY_LT_PATTERN, (tag) => {
+      // 태그로 완결되지 않은 "<" (부등호, ">" 없이 끝난 태그 등)는 글자로 바꿔 브라우저가 태그로 해석하지 못하게 한다.
+      if (tag === "<") return "&lt;";
+
+      const match = tag.match(/^<\/?([a-zA-Z][a-zA-Z0-9]*)/);
       if (!match) return "";
 
       const rawName = match[1].toLowerCase();

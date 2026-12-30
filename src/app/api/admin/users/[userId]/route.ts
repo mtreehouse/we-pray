@@ -58,9 +58,10 @@ export async function DELETE(req: Request, { params }: Params) {
     return NextResponse.json({ error: "삭제할 사용자의 닉네임이 일치하지 않습니다." }, { status: 400 });
   }
 
+  // 본인 탈퇴(/api/account)와 같이 닉네임을 비워 다른 사람이 쓸 수 있게 한다.
   await prisma.user.update({
     where: { id: userId },
-    data: { deletedAt: new Date() }
+    data: { nickname: null, deletedAt: new Date() }
   });
 
   return NextResponse.json({ ok: true });
