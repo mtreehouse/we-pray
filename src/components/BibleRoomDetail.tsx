@@ -32,6 +32,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Toast } from "@/components/ui/Toast";
 import { defaultBibleTranslationCode, defaultBibleTranslationSettings, isBibleTranslationCode, type BibleTranslationCode, type BibleTranslationSettingView } from "@/lib/bible-translations";
 import { APP_DARK_MODE_STORAGE_KEY } from "@/lib/ui-settings";
+import { verseContentLabel, verseContentText, visibleVerses } from "@/lib/verse-content";
 import { noBrowserInputSuggestions, noBrowserPasswordSuggestions } from "@/lib/browser-input";
 
 type RoomMember = {
@@ -2124,7 +2125,9 @@ function BibleTab({
   const displayDate = isBibleGuideSample ? BIBLE_GUIDE_SAMPLE_DATE : selectedDate;
   const displayDays = isBibleGuideSample ? BIBLE_GUIDE_SAMPLE_DAYS : days;
   const displayPlanDateRange = isBibleGuideSample ? { startDate: BIBLE_GUIDE_SAMPLE_DATE, endDate: "2026-06-22" } : planDateRange;
-  const displayChapter = isBibleGuideSample ? BIBLE_GUIDE_SAMPLE_CHAPTER : currentChapter;
+  const sourceChapter = isBibleGuideSample ? BIBLE_GUIDE_SAMPLE_CHAPTER : currentChapter;
+  // 선택한 번역본에 없는 절(다른 번역본에서 앞 절에 묶였거나 빠진 절)은 보여주지 않는다.
+  const displayChapter = sourceChapter ? { ...sourceChapter, verses: visibleVerses(sourceChapter.verses, translation) } : sourceChapter;
   const displayChapterIndex = isBibleGuideSample ? (guideStepKey === "complete" ? 1 : 0) : chapterIndex;
   const displayChapterCount = isBibleGuideSample ? 2 : chapters.length;
   const displayCompleted = isBibleGuideSample ? guideStepKey === "complete" : isCompleted;
@@ -2656,7 +2659,7 @@ function VerseRow({
         }}
         className={`w-full rounded-md px-1 text-left transition ${bibleFontSizeClasses[fontSize]} ${bibleLineHeightClasses[lineHeight]} ${selected ? "text-teal-950 dark:text-teal-100" : "text-slate-800 dark:text-slate-100"}`}
       >
-        <span className="mr-2 align-baseline text-xs font-black text-teal-700 dark:text-teal-300">{verseLabel(verse.content, verse.verse)}</span>
+        <span className="mr-2 align-baseline text-xs font-black text-teal-700 dark:text-teal-300">{verseLabel(verse.content, verse.verse, translation)}</span>
         {text}
         {verse.myReflectionId ? <span className="ml-1 align-baseline">❤️</span> : null}
       </button>
@@ -2753,7 +2756,7 @@ function SharingTab({
     if (!displaySelectedReflection) return;
 
     const bookName = displaySelectedReflection.bookName ?? displaySelectedReflection.bookCode;
-    const verseNumber = verseLabel(displaySelectedReflection.verseContent, displaySelectedReflection.verse);
+    const verseNumber = verseLabel(displaySelectedReflection.verseContent, displaySelectedReflection.verse, translation);
     const passageText = verseText(displaySelectedReflection.verseContent, translation);
     const copyText = `[${bookName} ${displaySelectedReflection.chapter}:${verseNumber}]
 ${passageText}
@@ -3015,7 +3018,7 @@ function SharingReflectionCard({
             }}
             className="mt-1 text-left text-xs font-black text-slate-500 underline decoration-slate-300 underline-offset-2 dark:text-slate-400 dark:decoration-slate-600"
           >
-            {reflection.bookName ?? reflection.bookCode} {reflection.chapter}:{verseLabel(reflection.verseContent, reflection.verse)}
+            {reflection.bookName ?? reflection.bookCode} {reflection.chapter}:{verseLabel(reflection.verseContent, reflection.verse, translation)}
           </button>
         </div>
         <time className="shrink-0 text-xs font-semibold text-slate-400 dark:text-slate-500">
@@ -3507,7 +3510,7 @@ function ReflectionEditScreen({
     if (ok) setContent("");
   }
 
-  const verseNumber = reflection ? verseLabel(reflection.verseContent, reflection.verse) : "";
+  const verseNumber = reflection ? verseLabel(reflection.verseContent, reflection.verse, translation) : "";
   const citation = reflection ? `${reflection.bookName ?? reflection.bookCode} ${reflection.chapter}:${verseNumber}` : "";
   const passageText = reflection?.verseContent ? verseText(reflection.verseContent, translation) : "선택한 구절 본문을 불러오지 못했습니다.";
 
@@ -3617,8 +3620,8 @@ function PassageModal({
   return (
     <Modal title={passage ? `${passage.bookName} ${passage.chapter}장` : "말씀"} open={Boolean(passage)} onClose={onClose}>
       <div ref={scrollContainerRef} className="max-h-[65dvh] overflow-y-auto pr-1">
-        {passage?.verses.map((verse) => {
-          const focused = verse.verse === passage.focusVerse;
+        {(passage ? visibleVerses(passage.verses, translation) : []).map((verse) => {
+          const focused = verse.verse === passage?.focusVerse;
 
           return (
             <p
@@ -3627,7 +3630,7 @@ function PassageModal({
               className={`scroll-mt-6 rounded-md px-2 py-1.5 text-sm leading-7 ${focused ? "bg-teal-50 text-teal-950" : "text-slate-700"
                 }`}
             >
-              <span className="mr-2 text-xs font-black text-teal-700">{verseLabel(verse.content, verse.verse)}</span>
+              <span className="mr-2 text-xs font-black text-teal-700">{verseLabel(verse.content, verse.verse, translation)}</span>
               {verseText(verse.content, translation)}
             </p>
           );
@@ -3706,30 +3709,12 @@ function buildCalendarCells(monthKey: string) {
   return cells;
 }
 
-function verseLabel(content: unknown, fallback: number) {
-  if (content && typeof content === "object") {
-    const verse = content as Record<string, unknown>;
-    if (typeof verse.verse_label === "string") return verse.verse_label;
-  }
-
-  return String(fallback);
+function verseLabel(content: unknown, fallback: number, translation: BibleTranslationCode = DEFAULT_BIBLE_TRANSLATION) {
+  return verseContentLabel(content, fallback, translation, DEFAULT_BIBLE_TRANSLATION);
 }
 
 function verseText(content: unknown, translation: BibleTranslationCode = DEFAULT_BIBLE_TRANSLATION) {
-  if (typeof content === "string") return content;
-  if (content && typeof content === "object") {
-    const verse = content as Record<string, unknown>;
-    const translations = verse.translations && typeof verse.translations === "object" && !Array.isArray(verse.translations)
-      ? verse.translations as Record<string, unknown>
-      : verse;
-    const selected = translations[translation];
-    if (typeof selected === "string") return selected;
-    const fallback = translations[DEFAULT_BIBLE_TRANSLATION];
-    if (typeof fallback === "string") return fallback;
-    const first = Object.entries(translations).find(([key, value]) => key !== "verse_label" && typeof value === "string")?.[1];
-    if (typeof first === "string") return first;
-  }
-  return "";
+  return verseContentText(content, translation, DEFAULT_BIBLE_TRANSLATION);
 }
 
 function formatDateKey(date: string) {

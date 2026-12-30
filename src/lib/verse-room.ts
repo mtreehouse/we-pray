@@ -1,4 +1,5 @@
 import { defaultBibleTranslationCode, type BibleTranslationCode } from "@/lib/bible-translations";
+import { verseContentText } from "@/lib/verse-content";
 
 export const VERSE_MEMORY_PAGE_SIZE = 50;
 
@@ -34,20 +35,7 @@ export type VerseMemoryCardView = {
 };
 
 export function verseText(content: unknown, translation: BibleTranslationCode = defaultBibleTranslationCode) {
-  if (typeof content === "string") return content;
-  if (content && typeof content === "object") {
-    const verse = content as Record<string, unknown>;
-    const translations = verse.translations && typeof verse.translations === "object" && !Array.isArray(verse.translations)
-      ? verse.translations as Record<string, unknown>
-      : verse;
-    const selected = translations[translation];
-    if (typeof selected === "string") return selected;
-    const fallback = translations[defaultBibleTranslationCode];
-    if (typeof fallback === "string") return fallback;
-    const first = Object.entries(translations).find(([key, value]) => key !== "verse_label" && typeof value === "string")?.[1];
-    if (typeof first === "string") return first;
-  }
-  return "";
+  return verseContentText(content, translation, defaultBibleTranslationCode);
 }
 
 export function passageLabel(bookName: string, chapter: number, startVerse: number, endVerse: number) {

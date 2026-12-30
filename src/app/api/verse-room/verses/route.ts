@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { verseContentLabel, visibleVerses } from "@/lib/verse-content";
 import { defaultBibleTranslationCode, isBibleTranslationCode } from "@/lib/bible-translations";
 import { getCurrentUser } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
@@ -48,12 +49,14 @@ export async function GET(request: Request) {
       chapter: verses[0].chapter
     },
     translationCode,
-    verses: verses.map((verse) => ({
+    // 선택한 번역본에 없는 절은 목록에서 뺀다.
+    verses: visibleVerses(verses, translationCode).map((verse) => ({
       bookNumber: verse.bookNumber,
       bookCode: verse.bookCode,
       bookName: verse.bookName,
       chapter: verse.chapter,
       verse: verse.verse,
+      label: verseContentLabel(verse.content, verse.verse, translationCode, defaultBibleTranslationCode),
       text: verseText(verse.content, translationCode)
     }))
   });

@@ -146,6 +146,31 @@ test.describe("Bible Room 읽기와 나눔", () => {
     await context.close();
   });
 
+  test("한 번역본에서만 묶인 절은 그 번역본 기준으로 표시한다 (여호수아 2:12-13)", async ({ browser }) => {
+    const { page, api, context } = await loginAsNewUser(browser);
+    const created = await api.post<{ roomId: string }>("/api/bible-rooms", {
+      title: unique("묶인절"), description: "절 표기 테스트", password: "pw-" + unique(),
+      scope: "OLD_TESTAMENT", planType: "SEQUENTIAL", durationMonths: 12, excludeSunday: false, startDate: kstDateKey(0)
+    });
+    const roomId = created.body.roomId;
+    // 오늘 읽을 분량을 여호수아 2장으로 바꿔 둔다.
+    const today = await prisma.biblePlan.findFirstOrThrow({ where: { roomId }, orderBy: { readingDate: "asc" } });
+    await prisma.biblePlan.deleteMany({ where: { roomId, readingDate: today.readingDate, id: { not: today.id } } });
+    await prisma.biblePlan.update({ where: { id: today.id }, data: { bookCode: "JOS", startChapter: 2, endChapter: 2 } });
+
+    await page.goto("/bible-room/" + roomId);
+    await expect(page.getByRole("button", { name: "오늘 플랜의 장 목록 열기" })).toContainText("여호수아 2장");
+    // 절 번호만 모은다. 개역한글은 12절과 13절이 한 절로 묶여 있고 13절이 따로 없다.
+    const labels = page.locator("span.text-teal-700").filter({ hasText: /^\d+(-\d+)?$/ });
+    await expect(labels.filter({ hasText: /^12-13$/ })).toHaveCount(1);
+    const all = await labels.allInnerTexts();
+    expect(all.slice(10, 13)).toEqual(["11", "12-13", "14"]);
+    expect(all).not.toContain("13");
+    expect(all.at(-1)).toBe("24");
+    await expect(page.getByText("절에 포함되어 있음")).toHaveCount(0);
+    await context.close();
+  });
+
   test("성경방 설정: 글씨 크기·다크모드가 저장되고 방 정보를 볼 수 있다", async ({ browser }) => {
     const { page, api, user, context } = await loginAsNewUser(browser);
     const title = unique("설정방");

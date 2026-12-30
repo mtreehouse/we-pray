@@ -16,6 +16,8 @@ type VerseBookOption = {
 };
 
 type VerseSelection = VerseReference & {
+  /** 묶인 절이면 "12-13" 같은 표기. */
+  label?: string;
   bookName: string;
   bookNumber: number;
   text: string;
@@ -605,7 +607,7 @@ function AddVerseModal({
                     {checked ? <Check size={14} strokeWidth={3} /> : ""}
                   </span>
                   <span className="min-w-0 text-sm font-semibold leading-6 text-slate-700 dark:text-slate-200">
-                    <strong className="mr-2 font-black text-slate-400 dark:text-slate-500">{verse.verse}절</strong>
+                    <strong className="mr-2 font-black text-slate-400 dark:text-slate-500">{verse.label ?? verse.verse}절</strong>
                     {verse.text}
                   </span>
                 </button>

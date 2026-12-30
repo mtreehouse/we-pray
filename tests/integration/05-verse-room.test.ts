@@ -47,6 +47,40 @@ describe("본문 조회 GET /api/verse-room/verses", () => {
     expect(response.body.verses[0].text).toContain("여호와는 나의 목자시니");
   });
 
+  it("선택한 번역본에 없는 절은 빼고, 한 번역본만 묶인 절은 그 번역본에서만 범위로 표기한다", async () => {
+    // 실제 본문과 무관한 가짜 책을 넣어 구조만 확인한다.
+    const book = { bookNumber: 99, bookCode: "ZZT", bookName: "테스트서", chapter: 1 };
+    await prisma.bibleVerse.deleteMany({ where: { bookCode: "ZZT" } });
+    await prisma.bibleVerse.createMany({
+      data: [
+        { ...book, verse: 1, content: { ko_krv: "한글 1과 2", ko_nkrv: "개정 1", verse_labels: { ko_krv: "1-2" } } },
+        { ...book, verse: 2, content: { ko_nkrv: "개정 2" } },
+        { ...book, verse: 3, content: { ko_krv: "한글 3", ko_nkrv: "개정 3" } },
+        { ...book, verse: 4, content: { ko_krv: "한글 4" } }
+      ]
+    });
+
+    try {
+      type Verses = { translationCode: string; verses: Array<{ verse: number; label: string; text: string }> };
+      const krv = await user.api.get<Verses>("/api/verse-room/verses?bookCode=ZZT&chapter=1");
+      expect(krv.body.translationCode).toBe("ko_krv");
+      expect(krv.body.verses.map((verse) => [verse.label, verse.text])).toEqual([["1-2", "한글 1과 2"], ["3", "한글 3"], ["4", "한글 4"]]);
+
+      const nkrv = await licensed.api.get<Verses>("/api/verse-room/verses?bookCode=ZZT&chapter=1&translation=ko_nkrv");
+      expect(nkrv.body.translationCode).toBe("ko_nkrv");
+      expect(nkrv.body.verses.map((verse) => [verse.label, verse.text])).toEqual([["1", "개정 1"], ["2", "개정 2"], ["3", "개정 3"]]);
+
+      // 카드도 그 번역본에 있는 절만 담는다.
+      const created = await user.api.post("/api/verse-room/cards", { refs: refs("ZZT", 1, [1, 2, 3]) });
+      expect(created.status).toBeLessThan(300);
+      const mine = (await cards(user, "?filter=all")).body.cards.find((card) => card.bookCode === "ZZT");
+      expect(mine?.verses).toEqual([{ verse: 1, text: "한글 1과 2" }, { verse: 3, text: "한글 3" }]);
+    } finally {
+      await prisma.bibleMemoryCard.deleteMany({ where: { bookCode: "ZZT" } });
+      await prisma.bibleVerse.deleteMany({ where: { bookCode: "ZZT" } });
+    }
+  });
+
   it("권과 장이 없거나 잘못되면 400, 없는 장이면 404", async () => {
     expect((await anon.get("/api/verse-room/verses")).status).toBe(400);
     expect((await anon.get("/api/verse-room/verses?bookCode=PSA")).status).toBe(400);

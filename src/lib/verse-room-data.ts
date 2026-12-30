@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { hasVerseTranslation } from "@/lib/verse-content";
 import { defaultBibleTranslationCode, defaultBibleTranslationSettings, isBibleTranslationCode, normalizeBibleTranslationSettings, type BibleTranslationCode, type BibleTranslationSettingView } from "@/lib/bible-translations";
 import { prisma } from "@/lib/prisma";
 import { passageLabel, VERSE_MEMORY_PAGE_SIZE, verseText, type BibleMemoryMasteryValue, type VerseMemoryCardView, type VerseMemoryFilter } from "@/lib/verse-room";
@@ -216,8 +217,11 @@ export async function serializeVerseMemoryCards(
     orderBy: [{ bookNumber: "asc" }, { chapter: "asc" }, { verse: "asc" }]
   });
 
+  const translationPresent = verses.some((verse) => hasVerseTranslation(verse.content, translationCode));
   const verseMap = new Map<string, string>();
   for (const verse of verses) {
+    // 이 번역본에 없는 절(다른 번역본에서만 따로 있는 절)은 카드에서 뺀다.
+    if (!hasVerseTranslation(verse.content, translationCode) && translationPresent) continue;
     verseMap.set(verse.bookCode + ":" + verse.chapter + ":" + verse.verse, verseText(verse.content, translationCode));
   }
 
@@ -235,9 +239,9 @@ export async function serializeVerseMemoryCards(
       const verse = card.startVerse + index;
       return {
         verse,
-        text: verseMap.get(card.bookCode + ":" + card.chapter + ":" + verse) ?? ""
+        text: verseMap.get(card.bookCode + ":" + card.chapter + ":" + verse)
       };
-    }),
+    }).filter((verse): verse is { verse: number; text: string } => verse.text !== undefined),
     progress: {
       mastery: card.progress?.mastery ?? "DIFFICULT",
       progressPercent: card.progress?.progressPercent ?? 0,

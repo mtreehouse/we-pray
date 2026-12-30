@@ -9,6 +9,8 @@ type BibleJsonVerse = {
   chapter: number;
   verse: number | string;
   translations: Prisma.InputJsonObject;
+  /** 특정 번역본에서만 여러 절이 묶인 경우의 절 표기. 예: { "ko_krv": "12-13" } */
+  verse_labels?: Record<string, string>;
 };
 
 const prisma = new PrismaClient();
@@ -95,6 +97,9 @@ function toBibleVerseCreateInput(verse: BibleJsonVerse): Prisma.BibleVerseCreate
       ...verse.translations,
       ...(normalizedVerse.verseLabel !== String(normalizedVerse.verseNumber)
         ? { verse_label: normalizedVerse.verseLabel }
+        : {}),
+      ...(verse.verse_labels && typeof verse.verse_labels === "object" && Object.keys(verse.verse_labels).length > 0
+        ? { verse_labels: verse.verse_labels }
         : {})
     })
   };
