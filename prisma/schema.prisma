@@ -249,6 +249,8 @@ model BibleReflection {
   bookCode  String
   chapter   Int
   verse     Int
+  // 한 장 안에서 고른 절 전체(오름차순). verse 는 그 첫 절이다.
+  verses    Int[]     @default([])
   content   String
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt

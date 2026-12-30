@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { parseDateKey, toDateKey } from "@/lib/bible-plan";
 import { requireBibleRoomMember, requireNickname } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { reflectionVerseNumbers } from "@/lib/reflection-verses";
 
 type Params = {
   params: Promise<{ roomId: string }>;
@@ -47,7 +48,7 @@ export async function GET(req: Request, { params }: Params) {
     chapter: { gte: plan.startChapter, lte: plan.endChapter }
   }));
 
-  const [verses, reflectionCounts, myReflections] = await Promise.all([
+  const [verses, roomReflections] = await Promise.all([
     prisma.bibleVerse.findMany({
       where: { OR: planFilters },
       select: {
@@ -60,43 +61,34 @@ export async function GET(req: Request, { params }: Params) {
       },
       orderBy: [{ bookNumber: "asc" }, { chapter: "asc" }, { verse: "asc" }]
     }),
-    prisma.bibleReflection.groupBy({
-      by: ["bookCode", "chapter", "verse"],
-      where: {
-        roomId,
-        deletedAt: null,
-        OR: planFilters
-      },
-      _count: { _all: true }
-    }),
     prisma.bibleReflection.findMany({
       where: {
         roomId,
-        userId: user.id,
         deletedAt: null,
         OR: planFilters
       },
       select: {
         id: true,
+        userId: true,
         bookCode: true,
         chapter: true,
-        verse: true
-      }
+        verse: true,
+        verses: true
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }]
     })
   ]);
 
   const reflectionMap = new Map<string, { count: number; myReflectionId: string | null }>();
-  for (const reflection of reflectionCounts) {
-    reflectionMap.set(verseKey(reflection.bookCode, reflection.chapter, reflection.verse), {
-      count: reflection._count._all,
-      myReflectionId: null
-    });
-  }
-  for (const reflection of myReflections) {
-    const key = verseKey(reflection.bookCode, reflection.chapter, reflection.verse);
-    const current = reflectionMap.get(key) ?? { count: 0, myReflectionId: null };
-    current.myReflectionId = reflection.id;
-    reflectionMap.set(key, current);
+  // 여러 절을 고른 묵상은 고른 절마다 표시한다.
+  for (const reflection of roomReflections) {
+    for (const verse of reflectionVerseNumbers(reflection)) {
+      const key = verseKey(reflection.bookCode, reflection.chapter, verse);
+      const current = reflectionMap.get(key) ?? { count: 0, myReflectionId: null };
+      current.count += 1;
+      if (reflection.userId === user.id) current.myReflectionId = reflection.id;
+      reflectionMap.set(key, current);
+    }
   }
 
   const chapterMap = new Map<string, {

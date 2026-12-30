@@ -45,7 +45,9 @@ type Reflection = {
   bookName: string;
   chapter: number;
   verse: number;
+  verses: number[];
   verseContent: unknown;
+  verseContents: Array<{ verse: number; content: unknown }>;
   planDate: string | null;
   content: string;
   userId: string;
@@ -527,6 +529,73 @@ describe("묵상 나눔", () => {
 
     expect(find((await member.api.get<Reading>(path)).body)).toMatchObject({ reflectionCount: 1, myReflectionId: reflectionId });
     expect(find((await owner.api.get<Reading>(path)).body)).toMatchObject({ reflectionCount: 1, myReflectionId: null });
+  });
+
+  it("한 절만 고른 묵상은 verses 에 그 절 하나가 들어간다", async () => {
+    const feed = await member.api.get<{ reflections: Reflection[] }>(reflectionsPath());
+    const item = feed.body.reflections.find((reflection) => reflection.id === reflectionId)!;
+    expect(item.verses).toEqual([verse.verse]);
+    expect(item.verseContents.map((entry) => entry.verse)).toEqual([verse.verse]);
+    expect((await prisma.bibleReflection.findUniqueOrThrow({ where: { id: reflectionId } })).verses).toEqual([verse.verse]);
+  });
+
+  it("한 장에서 여러 절을 골라 묵상을 쓰면 절 목록이 정리되어 저장되고, 고른 절마다 표시된다", async () => {
+    const multiRoom = await createRoom(owner);
+    await member.api.post("/api/bible-rooms/join", { roomId: multiRoom.roomId, password: multiRoom.password });
+    const path = `/api/bible-rooms/${multiRoom.roomId}/reflections`;
+    const base = { bookCode: verse.bookCode, chapter: verse.chapter };
+
+    const created = await member.api.post<{ reflectionId: string; reflection: Reflection }>(path, { ...base, verses: [8, 2, 4, 3, 2], content: "여러 절 묵상" });
+    expect(created.status).toBe(200);
+    expect(created.body.reflection).toMatchObject({ ...base, verse: 2, verses: [2, 3, 4, 8], planDate: today, isMine: true });
+    expect(created.body.reflection.verseContents.map((entry) => entry.verse)).toEqual([2, 3, 4, 8]);
+    expect(created.body.reflection.verseContents.every((entry) => entry.content)).toBe(true);
+
+    const stored = await prisma.bibleReflection.findUniqueOrThrow({ where: { id: created.body.reflectionId } });
+    expect(stored).toMatchObject({ verse: 2, verses: [2, 3, 4, 8] });
+
+    // 나눔 피드와 멤버별 내역에도 같은 절 목록이 나온다.
+    const feed = await owner.api.get<{ reflections: Reflection[] }>(path);
+    const inFeed = feed.body.reflections.find((item) => item.id === created.body.reflectionId)!;
+    expect(inFeed.verses).toEqual([2, 3, 4, 8]);
+    expect(inFeed.verseContents.map((entry) => entry.verse)).toEqual([2, 3, 4, 8]);
+    const membership = await prisma.bibleRoomMember.findFirstOrThrow({ where: { roomId: multiRoom.roomId, userId: member.user.id } });
+    const history = await owner.api.get<{ reflections: Reflection[] }>(`/api/bible-rooms/${multiRoom.roomId}/members/${membership.id}/reflections`);
+    expect(history.body.reflections[0]).toMatchObject({ id: created.body.reflectionId, verses: [2, 3, 4, 8] });
+    expect(history.body.reflections[0].verseContents.map((entry) => entry.verse)).toEqual([2, 3, 4, 8]);
+
+    // 같은 장의 겹치는 절에 한 건 더 쓴다.
+    const second = await owner.api.post<{ reflectionId: string }>(path, { ...base, verses: [4, 5], content: "겹치는 절" });
+    expect(second.status).toBe(200);
+
+    const readingPath = `/api/bible-rooms/${multiRoom.roomId}/reading?date=${today}`;
+    const marks = async (user: TestUser) => {
+      const chapter = (await user.api.get<Reading>(readingPath)).body.chapters.find((item) => item.bookCode === base.bookCode && item.chapter === base.chapter)!;
+      return Object.fromEntries(chapter.verses.filter((item) => item.verse <= 9).map((item) => [item.verse, [item.reflectionCount, item.myReflectionId]]));
+    };
+    const mine = created.body.reflectionId;
+    expect(await marks(member)).toEqual({
+      1: [0, null], 2: [1, mine], 3: [1, mine], 4: [2, mine], 5: [1, null], 6: [0, null], 7: [0, null], 8: [1, mine], 9: [0, null]
+    });
+    expect((await marks(owner))[4]).toEqual([2, second.body.reflectionId]);
+
+    // 여러 절을 골라도 나눔은 한 건으로 센다.
+    const progress = await member.api.get<{ progress: Progress }>(`/api/bible-rooms/${multiRoom.roomId}/progress`);
+    expect(progress.body.progress.members.find((item) => item.userId === member.user.id)).toMatchObject({ reflectionCount: 1 });
+  });
+
+  it.each([
+    ["빈 목록", { verses: [] }, 400, "묵상할 구절을 선택해주세요."],
+    ["숫자가 아닌 절", { verses: ["2"] }, 400, "묵상할 구절을 선택해주세요."],
+    ["0절", { verses: [0, 1] }, 400, "묵상할 구절을 선택해주세요."],
+    ["배열이 아닌 값", { verses: 3 }, 400, "묵상할 구절을 선택해주세요."],
+    ["없는 절이 섞임", { verses: [1, 999] }, 404, "존재하지 않는 성경 구절입니다."]
+  ])("여러 절 묵상 거부: %s", async (_name, override, status, error) => {
+    const before = await prisma.bibleReflection.count({ where: { roomId: reflectionRoom.roomId } });
+    const response = await member.api.post<{ error: string }>(reflectionsPath(), { ...verse, content: "묵상", ...override });
+    expect(response.status).toBe(status);
+    expect(response.body.error).toBe(error);
+    expect(await prisma.bibleReflection.count({ where: { roomId: reflectionRoom.roomId } })).toBe(before);
   });
 
   it.each([

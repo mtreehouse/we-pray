@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireBibleRoomMember, requireNickname } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { reflectionVerseContents, reflectionVerseFilter, reflectionVerseKey, reflectionVerseNumbers } from "@/lib/reflection-verses";
 
 type Params = {
   params: Promise<{
@@ -70,6 +71,7 @@ export async function GET(_req: Request, { params }: Params) {
       bookCode: true,
       chapter: true,
       verse: true,
+      verses: true,
       content: true,
       createdAt: true,
       userId: true
@@ -77,18 +79,14 @@ export async function GET(_req: Request, { params }: Params) {
     orderBy: [{ createdAt: "desc" }, { id: "desc" }]
   });
 
-  const passageFilters = reflections.map((reflection) => ({
-    bookCode: reflection.bookCode,
-    chapter: reflection.chapter,
-    verse: reflection.verse
-  }));
+  const passageFilters = reflections.map(reflectionVerseFilter);
   const verses = passageFilters.length
     ? await prisma.bibleVerse.findMany({
         where: { OR: passageFilters },
         select: { bookCode: true, bookName: true, chapter: true, verse: true, content: true }
       })
     : [];
-  const verseMap = new Map(verses.map((verse) => [`${verse.bookCode}:${verse.chapter}:${verse.verse}`, verse]));
+  const verseMap = new Map(verses.map((verse) => [reflectionVerseKey(verse.bookCode, verse.chapter, verse.verse), verse]));
   const reflectionIds = reflections.map((reflection) => reflection.id);
   const [reactionCounts, myReactions] = await Promise.all([
     reflectionIds.length
@@ -109,7 +107,7 @@ export async function GET(_req: Request, { params }: Params) {
 
   return NextResponse.json({
     reflections: reflections.map((reflection) => {
-      const verse = verseMap.get(`${reflection.bookCode}:${reflection.chapter}:${reflection.verse}`);
+      const verse = verseMap.get(reflectionVerseKey(reflection.bookCode, reflection.chapter, reflection.verse));
 
       return {
         id: reflection.id,
@@ -117,7 +115,9 @@ export async function GET(_req: Request, { params }: Params) {
         bookName: verse?.bookName ?? reflection.bookCode,
         chapter: reflection.chapter,
         verse: reflection.verse,
+        verses: reflectionVerseNumbers(reflection),
         verseContent: verse?.content ?? null,
+        verseContents: reflectionVerseContents(reflection, verseMap),
         content: reflection.content,
         createdAt: reflection.createdAt,
         userId: reflection.userId,

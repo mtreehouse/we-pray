@@ -34,6 +34,7 @@ import { defaultBibleTranslationCode, defaultBibleTranslationSettings, isBibleTr
 import { APP_DARK_MODE_STORAGE_KEY } from "@/lib/ui-settings";
 import { verseContentLabel, verseContentText, visibleVerses } from "@/lib/verse-content";
 import { noBrowserInputSuggestions, noBrowserPasswordSuggestions } from "@/lib/browser-input";
+import { formatVerseNumbers, reflectionPassageParts, reflectionPassageText, reflectionVerseCitation, type ReflectionVerseItem } from "@/lib/reflection-verses";
 
 type RoomMember = {
   id: string;
@@ -102,7 +103,9 @@ type Reflection = {
   bookName?: string;
   chapter: number;
   verse: number;
+  verses?: number[];
   verseContent?: unknown;
+  verseContents?: ReflectionVerseItem[];
   planDate?: string | null;
   content: string;
   createdAt: string;
@@ -138,6 +141,7 @@ type Passage = {
   bookName: string;
   chapter: number;
   focusVerse: number | null;
+  focusVerses?: number[];
   verses: Array<{ verse: number; content: unknown }>;
 };
 
@@ -145,8 +149,7 @@ type VerseTarget = {
   bookCode: string;
   bookName: string;
   chapter: number;
-  verse: number;
-  text: string;
+  verses: ReflectionVerseItem[];
 };
 
 type ReadingLocation = {
@@ -769,7 +772,7 @@ export function BibleRoomDetail({
       body: JSON.stringify({
         bookCode: target.bookCode,
         chapter: target.chapter,
-        verse: target.verse,
+        verses: target.verses.map((item) => item.verse),
         content
       })
     });
@@ -781,6 +784,7 @@ export function BibleRoomDetail({
     }
 
     const scrollY = window.scrollY;
+    const savedVerses = new Set(target.verses.map((item) => item.verse));
     setReflectionTarget(null);
     setChapters((items) =>
       items.map((chapter) => {
@@ -789,7 +793,7 @@ export function BibleRoomDetail({
         return {
           ...chapter,
           verses: chapter.verses.map((verse) =>
-            verse.verse === target.verse
+            savedVerses.has(verse.verse)
               ? {
                 ...verse,
                 reflectionCount: verse.reflectionCount + 1,
@@ -867,7 +871,7 @@ export function BibleRoomDetail({
     setHistoryReflections(data.reflections ?? []);
   }
 
-  async function openPassage(reflection: Pick<Reflection, "bookCode" | "chapter" | "verse">) {
+  async function openPassage(reflection: Pick<Reflection, "bookCode" | "chapter" | "verse" | "verses">) {
     const query = new URLSearchParams({
       bookCode: reflection.bookCode,
       chapter: String(reflection.chapter),
@@ -881,7 +885,7 @@ export function BibleRoomDetail({
       return;
     }
 
-    setPassage(data.passage);
+    setPassage({ ...data.passage, focusVerses: reflection.verses?.length ? reflection.verses : [reflection.verse] });
   }
 
   function updateReflectionReactionState(reflectionId: string, state: ReflectionReactionState) {
@@ -1091,6 +1095,7 @@ export function BibleRoomDetail({
 
       <ReflectionComposeScreen
         target={reflectionTarget}
+        translation={translation}
         onClose={() => setReflectionTarget(null)}
         onSubmit={saveReflection}
       />
@@ -1951,7 +1956,7 @@ function MemberReflectionHistoryModal({
                   {new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(reflection.createdAt))}
                 </time>
                 <p className="mt-1 text-xs font-black text-teal-700">
-                  {reflection.bookName ?? reflection.bookCode} {reflection.chapter}:{reflection.verse}
+                  {reflection.bookName ?? reflection.bookCode} {reflection.chapter}:{formatVerseNumbers(reflection.verses?.length ? reflection.verses : [reflection.verse])}
                 </p>
                 <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{reflection.content}</p>
               </article>
@@ -2217,8 +2222,7 @@ function BibleTab({
       bookCode: displayChapter.bookCode,
       bookName: displayChapter.bookName,
       chapter: displayChapter.chapter,
-      verse: firstVerse.verse,
-      text: verseText(firstVerse.content, translation)
+      verses: [{ verse: firstVerse.verse, content: firstVerse.content }]
     });
 
     window.requestAnimationFrame(() => {
@@ -2270,22 +2274,26 @@ function BibleTab({
     setSwipeHint(null);
   }
 
+  // 같은 장 안에서는 누를 때마다 절을 더하거나 뺀다. 다른 장의 절을 누르면 새로 고른다.
   function toggleSelectedVerse(target: VerseTarget) {
     setSelectedVerse((current) => {
-      const sameVerse = current
-        && current.bookCode === target.bookCode
-        && current.chapter === target.chapter
-        && current.verse === target.verse;
+      if (!current || current.bookCode !== target.bookCode || current.chapter !== target.chapter) return target;
 
-      return sameVerse ? null : target;
+      const picked = target.verses[0];
+      const verses = current.verses.some((item) => item.verse === picked.verse)
+        ? current.verses.filter((item) => item.verse !== picked.verse)
+        : [...current.verses, picked].sort((a, b) => a.verse - b.verse);
+
+      return verses.length ? { ...current, verses } : null;
     });
   }
 
   async function copySelectedVerse() {
     if (!selectedVerse) return;
 
-    const citation = `${selectedVerse.bookName} ${selectedVerse.chapter}:${selectedVerse.verse}`;
-    await navigator.clipboard.writeText(`${citation} ${selectedVerse.text}`);
+    const citation = targetCitation(selectedVerse, translation);
+    const text = reflectionPassageText(selectedVerse.verses, translation, DEFAULT_BIBLE_TRANSLATION);
+    await navigator.clipboard.writeText(selectedVerse.verses.length > 1 ? `${citation}\n${text}` : `${citation} ${text}`);
     setSelectedVerse(null);
     onToast("구절을 복사했습니다.");
   }
@@ -2465,7 +2473,7 @@ function BibleTab({
                     selectedVerse
                     && selectedVerse.bookCode === displayChapter.bookCode
                     && selectedVerse.chapter === displayChapter.chapter
-                    && selectedVerse.verse === verse.verse
+                    && selectedVerse.verses.some((item) => item.verse === verse.verse)
                   )}
                   guideTarget={index === 0}
                   onToggle={toggleSelectedVerse}
@@ -2562,7 +2570,7 @@ function BibleTab({
             <X size={14} strokeWidth={2.5} />
           </button>
           <p className="mb-1 truncate px-6 text-center text-[11px] font-black text-slate-500 dark:text-slate-400">
-            {selectedVerse.bookName} {selectedVerse.chapter}:{selectedVerse.verse}
+            {targetCitation(selectedVerse, translation)}
           </p>
           <div className="grid grid-cols-2 gap-1">
             <button
@@ -2645,7 +2653,7 @@ function VerseRow({
   const text = verseText(verse.content, translation);
 
   return (
-    <div data-guide={guideTarget ? "bible-verse" : undefined} className={`rounded-md px-1 transition ${lineHeight === "compact" ? "py-0.5" : "py-1.5"} ${selected ? "bg-teal-50 dark:bg-teal-950/50" : "hover:bg-slate-50 dark:hover:bg-slate-900/70"}`}>
+    <div data-verse={verse.verse} data-selected={selected ? "true" : undefined} data-guide={guideTarget ? "bible-verse" : undefined} className={`rounded-md px-1 transition ${lineHeight === "compact" ? "py-0.5" : "py-1.5"} ${selected ? "bg-teal-50 dark:bg-teal-950/50" : "hover:bg-slate-50 dark:hover:bg-slate-900/70"}`}>
       <button
         type="button"
         onClick={() => {
@@ -2653,8 +2661,7 @@ function VerseRow({
             bookCode: chapter.bookCode,
             bookName: chapter.bookName,
             chapter: chapter.chapter,
-            verse: verse.verse,
-            text
+            verses: [{ verse: verse.verse, content: verse.content }]
           });
         }}
         className={`w-full rounded-md px-1 text-left transition ${bibleFontSizeClasses[fontSize]} ${bibleLineHeightClasses[lineHeight]} ${selected ? "text-teal-950 dark:text-teal-100" : "text-slate-800 dark:text-slate-100"}`}
@@ -2756,8 +2763,8 @@ function SharingTab({
     if (!displaySelectedReflection) return;
 
     const bookName = displaySelectedReflection.bookName ?? displaySelectedReflection.bookCode;
-    const verseNumber = verseLabel(displaySelectedReflection.verseContent, displaySelectedReflection.verse, translation);
-    const passageText = verseText(displaySelectedReflection.verseContent, translation);
+    const verseNumber = reflectionCitation(displaySelectedReflection, translation);
+    const passageText = reflectionPassageText(reflectionItems(displaySelectedReflection), translation, DEFAULT_BIBLE_TRANSLATION);
     const copyText = `[${bookName} ${displaySelectedReflection.chapter}:${verseNumber}]
 ${passageText}
 
@@ -3018,7 +3025,7 @@ function SharingReflectionCard({
             }}
             className="mt-1 text-left text-xs font-black text-slate-500 underline decoration-slate-300 underline-offset-2 dark:text-slate-400 dark:decoration-slate-600"
           >
-            {reflection.bookName ?? reflection.bookCode} {reflection.chapter}:{verseLabel(reflection.verseContent, reflection.verse, translation)}
+            {reflection.bookName ?? reflection.bookCode} {reflection.chapter}:{reflectionCitation(reflection, translation)}
           </button>
         </div>
         <time className="shrink-0 text-xs font-semibold text-slate-400 dark:text-slate-500">
@@ -3032,9 +3039,14 @@ function SharingReflectionCard({
             event.stopPropagation();
             onOpenPassage(reflection);
           }}
+          data-testid="reflection-passage"
+          title="본문 전체 보기"
           className="mb-3 block w-full rounded-lg bg-teal-50 px-3 py-2 text-left text-sm leading-6 text-teal-950 dark:bg-teal-950/50 dark:text-teal-100"
         >
-          {verseText(reflection.verseContent, translation)}
+          {/* 세 줄까지만 보여주고 나머지는 … 로 줄인다. 누르면 장 전체 본문이 열린다. */}
+          <span className="line-clamp-3">
+            <ReflectionPassage reflection={reflection} translation={translation} />
+          </span>
         </button>
       ) : null}
       <div className="space-y-2">
@@ -3445,10 +3457,12 @@ function PlanCalendar({
 
 function ReflectionComposeScreen({
   target,
+  translation,
   onClose,
   onSubmit
 }: {
   target: VerseTarget | null;
+  translation: BibleTranslationCode;
   onClose: () => void;
   onSubmit: (target: VerseTarget, content: string) => Promise<boolean>;
 }) {
@@ -3471,8 +3485,8 @@ function ReflectionComposeScreen({
     <ReflectionEditorScreen
       open={Boolean(target)}
       title="묵상 작성"
-      citation={target ? `${target.bookName} ${target.chapter}:${target.verse}` : ""}
-      verseText={target?.text ?? ""}
+      citation={target ? targetCitation(target, translation) : ""}
+      verseText={target ? reflectionPassageText(target.verses, translation, DEFAULT_BIBLE_TRANSLATION) : ""}
       content={content}
       loading={loading}
       onContentChange={setContent}
@@ -3510,9 +3524,9 @@ function ReflectionEditScreen({
     if (ok) setContent("");
   }
 
-  const verseNumber = reflection ? verseLabel(reflection.verseContent, reflection.verse, translation) : "";
+  const verseNumber = reflection ? reflectionCitation(reflection, translation) : "";
   const citation = reflection ? `${reflection.bookName ?? reflection.bookCode} ${reflection.chapter}:${verseNumber}` : "";
-  const passageText = reflection?.verseContent ? verseText(reflection.verseContent, translation) : "선택한 구절 본문을 불러오지 못했습니다.";
+  const passageText = reflection?.verseContent ? reflectionPassageText(reflectionItems(reflection), translation, DEFAULT_BIBLE_TRANSLATION) : "선택한 구절 본문을 불러오지 못했습니다.";
 
   return (
     <ReflectionEditorScreen
@@ -3582,7 +3596,7 @@ function ReflectionEditorScreen({
       <div className="flex-1 overflow-y-auto px-4 py-4">
         <div className="mb-4 rounded-lg bg-teal-50 p-4 dark:bg-teal-950/50">
           <p className="mb-2 text-sm font-black text-teal-800 dark:text-teal-200">{citation}</p>
-          <p className="text-sm leading-6 text-slate-700 dark:text-slate-200">{passageText}</p>
+          <p className="max-h-[30dvh] overflow-y-auto whitespace-pre-line text-sm leading-6 text-slate-700 dark:text-slate-200">{passageText}</p>
         </div>
         <textarea
           {...noBrowserInputSuggestions}
@@ -3617,16 +3631,22 @@ function PassageModal({
     });
   }, [passage]);
 
+  const shownVerses = passage ? visibleVerses(passage.verses, translation) : [];
+  const focusVerses = passage?.focusVerses?.length ? passage.focusVerses : passage?.focusVerse != null ? [passage.focusVerse] : [];
+  // 고른 절 가운데 화면에 보이는 첫 절로 스크롤한다.
+  const firstFocusVerse = shownVerses.find((verse) => focusVerses.includes(verse.verse))?.verse ?? null;
+
   return (
     <Modal title={passage ? `${passage.bookName} ${passage.chapter}장` : "말씀"} open={Boolean(passage)} onClose={onClose}>
       <div ref={scrollContainerRef} className="max-h-[65dvh] overflow-y-auto pr-1">
-        {(passage ? visibleVerses(passage.verses, translation) : []).map((verse) => {
-          const focused = verse.verse === passage?.focusVerse;
+        {shownVerses.map((verse) => {
+          const focused = focusVerses.includes(verse.verse);
 
           return (
             <p
               key={verse.verse}
-              ref={focused ? focusVerseRef : undefined}
+              data-focused={focused ? "true" : undefined}
+              ref={verse.verse === firstFocusVerse ? focusVerseRef : undefined}
               className={`scroll-mt-6 rounded-md px-2 py-1.5 text-sm leading-7 ${focused ? "bg-teal-50 text-teal-950" : "text-slate-700"
                 }`}
             >
@@ -3707,6 +3727,37 @@ function buildCalendarCells(monthKey: string) {
 
   while (cells.length % 7 !== 0) cells.push(null);
   return cells;
+}
+
+/** 묵상이 인용한 절 목록. 예전 응답처럼 verseContents 가 없으면 첫 절만 쓴다. */
+function reflectionItems(reflection: Pick<Reflection, "verse" | "verseContent" | "verseContents">): ReflectionVerseItem[] {
+  return reflection.verseContents?.length ? reflection.verseContents : [{ verse: reflection.verse, content: reflection.verseContent }];
+}
+
+/** 인용 표기의 절 부분: "2-4, 8". */
+function reflectionCitation(reflection: Pick<Reflection, "verse" | "verseContent" | "verseContents">, translation: BibleTranslationCode) {
+  return reflectionVerseCitation(reflectionItems(reflection), translation, DEFAULT_BIBLE_TRANSLATION);
+}
+
+function targetCitation(target: VerseTarget, translation: BibleTranslationCode) {
+  return `${target.bookName} ${target.chapter}:${reflectionVerseCitation(target.verses, translation, DEFAULT_BIBLE_TRANSLATION)}`;
+}
+
+/** 나눔 카드의 인용 본문. 여러 절이면 절 번호를 붙여 이어 쓴다. */
+function ReflectionPassage({ reflection, translation }: { reflection: Reflection; translation: BibleTranslationCode }) {
+  const parts = reflectionPassageParts(reflectionItems(reflection), translation, DEFAULT_BIBLE_TRANSLATION);
+  if (parts.length <= 1) return <>{parts[0]?.text ?? ""}</>;
+
+  return (
+    <>
+      {parts.map((part) => (
+        <span key={part.verse}>
+          <span className="mr-1 text-xs font-black text-teal-700 dark:text-teal-300">{part.label}</span>
+          {part.text}{" "}
+        </span>
+      ))}
+    </>
+  );
 }
 
 function verseLabel(content: unknown, fallback: number, translation: BibleTranslationCode = DEFAULT_BIBLE_TRANSLATION) {

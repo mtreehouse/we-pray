@@ -146,6 +146,64 @@ test.describe("Bible Room 읽기와 나눔", () => {
     await context.close();
   });
 
+  test("여러 절을 골라 묵상을 쓰면 '2-4, 8' 로 표기되고, 나눔에서는 세 줄까지만 보이며 누르면 장 전체가 열린다", async ({ browser }) => {
+    const { page, user, api, context } = await loginAsNewUser(browser);
+    const created = await api.post<{ roomId: string }>("/api/bible-rooms", {
+      title: unique("여러절방"), description: "여러 절 테스트", password: "pw-" + unique(),
+      scope: "NEW_TESTAMENT", planType: "SEQUENTIAL", durationMonths: 1, excludeSunday: false, startDate: kstDateKey(0)
+    });
+    const roomId = created.body.roomId;
+
+    await page.goto("/bible-room/" + roomId);
+    await expect(page.getByRole("button", { name: "오늘 플랜의 장 목록 열기" })).toContainText("마태복음 1장");
+
+    const verseRow = (verse: number) => page.locator(`[data-verse="${verse}"]`);
+    const tools = page.locator('[data-guide="bible-verse-tools"]');
+
+    // 누를 때마다 절이 더해지고, 다시 누르면 빠진다.
+    await verseRow(8).getByRole("button").click();
+    await expect(tools).toContainText("마태복음 1:8");
+    for (const verse of [2, 4, 3, 6]) await verseRow(verse).getByRole("button").click();
+    await expect(tools).toContainText("마태복음 1:2-4, 6, 8");
+    await verseRow(6).getByRole("button").click();
+    await expect(tools).toContainText("마태복음 1:2-4, 8");
+    await expect(page.locator('[data-verse][data-selected="true"]')).toHaveCount(4);
+
+    const reflection = "여러 절 묵상 " + unique();
+    await page.getByRole("button", { name: "묵상 작성" }).click();
+    await expect(page.getByText("마태복음 1:2-4, 8", { exact: true })).toBeVisible();
+    await page.getByPlaceholder("묵상을 기록해보세요.").fill(reflection);
+    await page.getByRole("button", { name: "저장", exact: true }).click();
+    await expect.poll(async () => (await prisma.bibleReflection.findFirst({ where: { roomId, userId: user.id, content: reflection } }))?.verses).toEqual([2, 3, 4, 8]);
+
+    // 저장하면 선택이 풀리고, 고른 절마다 내 나눔 표시가 붙는다.
+    await expect(tools).toHaveCount(0);
+    for (const verse of [2, 3, 4, 8]) await expect(verseRow(verse)).toContainText("❤️");
+    await expect(verseRow(5)).not.toContainText("❤️");
+
+    await page.getByRole("button", { name: "나눔", exact: true }).click();
+    await expect(visibleParagraph(page, reflection)).toBeVisible();
+    await expect(page.getByRole("button", { name: "마태복음 1:2-4, 8", exact: true })).toBeVisible();
+
+    // 인용 본문은 세 줄까지만 보인다(네 절이라 넘친다).
+    const passage = page.getByTestId("reflection-passage");
+    const clamp = passage.locator("span.line-clamp-3");
+    await expect(clamp).toBeVisible();
+    const size = await clamp.evaluate((element) => ({
+      lines: Math.round(element.clientHeight / parseFloat(getComputedStyle(element).lineHeight)),
+      clipped: element.scrollHeight > element.clientHeight
+    }));
+    expect(size).toEqual({ lines: 3, clipped: true });
+
+    // 누르면 장 전체 팝업이 열리고 고른 절이 모두 강조된다.
+    await passage.click();
+    await expect(page.getByRole("heading", { name: "마태복음 1장" })).toBeVisible();
+    await expect(page.locator('p[data-focused="true"]')).toHaveCount(4);
+    const labels = await page.locator('p[data-focused="true"] > span').allInnerTexts();
+    expect(labels.map((label) => label.trim())).toEqual(["2", "3", "4", "8"]);
+    await context.close();
+  });
+
   test("한 번역본에서만 묶인 절은 그 번역본 기준으로 표시한다 (여호수아 2:12-13)", async ({ browser }) => {
     const { page, api, context } = await loginAsNewUser(browser);
     const created = await api.post<{ roomId: string }>("/api/bible-rooms", {

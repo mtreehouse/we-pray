@@ -3,6 +3,7 @@ import { requireBibleRoomMember, requireNickname } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { validateBibleReflection } from "@/lib/validation";
 import { toDateKey } from "@/lib/bible-plan";
+import { normalizeVerseNumbers, reflectionVerseContents, reflectionVerseFilter, reflectionVerseKey, reflectionVerseNumbers } from "@/lib/reflection-verses";
 
 type Params = {
   params: Promise<{ roomId: string }>;
@@ -74,6 +75,7 @@ export async function GET(req: Request, { params }: Params) {
       bookCode: true,
       chapter: true,
       verse: true,
+      verses: true,
       content: true,
       createdAt: true,
       userId: true,
@@ -86,11 +88,7 @@ export async function GET(req: Request, { params }: Params) {
 
   const hasMore = reflections.length > take;
   const items = hasMore ? reflections.slice(0, take) : reflections;
-  const passageFilters = items.map((reflection) => ({
-    bookCode: reflection.bookCode,
-    chapter: reflection.chapter,
-    verse: reflection.verse
-  }));
+  const passageFilters = items.map(reflectionVerseFilter);
   const reflectionIds = items.map((reflection) => reflection.id);
   const [verses, plans, reactionCounts, myReactions] = await Promise.all([
     passageFilters.length
@@ -125,14 +123,14 @@ export async function GET(req: Request, { params }: Params) {
       : Promise.resolve([])
   ]);
   const verseMap = new Map(
-    verses.map((verse) => [`${verse.bookCode}:${verse.chapter}:${verse.verse}`, verse])
+    verses.map((verse) => [reflectionVerseKey(verse.bookCode, verse.chapter, verse.verse), verse])
   );
   const reactionSummary = createReactionSummary(reflectionIds, reactionCounts, myReactions);
 
   const responseItems = items
     .map((reflection) => ({
       reflection,
-      verse: verseMap.get(`${reflection.bookCode}:${reflection.chapter}:${reflection.verse}`),
+      verse: verseMap.get(reflectionVerseKey(reflection.bookCode, reflection.chapter, reflection.verse)),
       planDate: findPlanDate(plans, reflection)
     }))
     .sort((a, b) => {
@@ -149,7 +147,9 @@ export async function GET(req: Request, { params }: Params) {
         bookName: verse?.bookName ?? reflection.bookCode,
         chapter: reflection.chapter,
         verse: reflection.verse,
+        verses: reflectionVerseNumbers(reflection),
         verseContent: verse?.content ?? null,
+        verseContents: reflectionVerseContents(reflection, verseMap),
         planDate,
         content: reflection.content,
         createdAt: reflection.createdAt,
@@ -176,6 +176,7 @@ export async function POST(req: Request, { params }: Params) {
     bookCode?: string;
     chapter?: number;
     verse?: number;
+    verses?: number[];
     content?: string;
   };
   const content = body.content?.trim() ?? "";
@@ -185,24 +186,24 @@ export async function POST(req: Request, { params }: Params) {
     return NextResponse.json({ error }, { status: 400 });
   }
 
-  if (!body.bookCode || !Number.isInteger(body.chapter) || !Number.isInteger(body.verse)) {
+  // 한 장 안에서 여러 절을 고를 수 있다. 예전처럼 verse 하나만 보내도 된다.
+  const verseNumbers = normalizeVerseNumbers(body.verses ?? [body.verse]);
+
+  if (typeof body.bookCode !== "string" || !body.bookCode || !Number.isInteger(body.chapter) || !verseNumbers) {
     return NextResponse.json({ error: "묵상할 구절을 선택해주세요." }, { status: 400 });
   }
 
-  const verse = await prisma.bibleVerse.findUnique({
-    where: {
-      bookCode_chapter_verse: {
-        bookCode: body.bookCode,
-        chapter: body.chapter!,
-        verse: body.verse!
-      }
-    },
-    select: { bookCode: true, bookName: true, chapter: true, verse: true, content: true }
+  const selectedVerses = await prisma.bibleVerse.findMany({
+    where: { bookCode: body.bookCode, chapter: body.chapter!, verse: { in: verseNumbers } },
+    select: { bookCode: true, bookName: true, chapter: true, verse: true, content: true },
+    orderBy: { verse: "asc" }
   });
 
-  if (!verse) {
+  if (selectedVerses.length !== verseNumbers.length) {
     return NextResponse.json({ error: "존재하지 않는 성경 구절입니다." }, { status: 404 });
   }
+
+  const verse = selectedVerses[0];
 
   const planExists = await prisma.biblePlan.findFirst({
     where: {
@@ -226,6 +227,7 @@ export async function POST(req: Request, { params }: Params) {
       bookCode: verse.bookCode,
       chapter: verse.chapter,
       verse: verse.verse,
+      verses: verseNumbers,
       content
     },
     select: { id: true }
@@ -239,7 +241,9 @@ export async function POST(req: Request, { params }: Params) {
       bookName: verse.bookName,
       chapter: verse.chapter,
       verse: verse.verse,
+      verses: verseNumbers,
       verseContent: verse.content,
+      verseContents: selectedVerses.map((item) => ({ verse: item.verse, content: item.content })),
       planDate: toDateKey(planExists.readingDate),
       content,
       createdAt: new Date().toISOString(),
