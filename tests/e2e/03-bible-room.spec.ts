@@ -309,6 +309,18 @@ test.describe("Bible Room 읽기와 나눔", () => {
     await expect(page.locator('p[data-focused="true"]')).toHaveCount(4);
     const labels = await page.locator('p[data-focused="true"] > span').allInnerTexts();
     expect(labels.map((label) => label.trim())).toEqual(["2", "3", "4", "8"]);
+
+    // 다크모드에서는 강조 배경이 어둡고 글자가 밝다(밝은 배경에 흐린 글자가 되지 않는다).
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    const colorsOf = (selector: string) =>
+      page.locator(selector).first().evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { background: style.backgroundColor, color: style.color };
+      });
+    expect(await colorsOf('p[data-focused="true"]')).toEqual({ background: "rgba(4, 47, 46, 0.5)", color: "rgb(204, 251, 241)" });
+    expect(await colorsOf("p.scroll-mt-6:not([data-focused])")).toEqual({ background: "rgba(0, 0, 0, 0)", color: "rgb(203, 213, 225)" });
+    expect((await colorsOf('p[data-focused="true"] > span')).color).toBe("rgb(94, 234, 212)");
+    if (process.env.PASSAGE_SCREENSHOT) await page.screenshot({ path: process.env.PASSAGE_SCREENSHOT });
     await context.close();
   });
 

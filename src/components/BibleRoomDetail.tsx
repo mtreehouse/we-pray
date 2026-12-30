@@ -3654,10 +3654,10 @@ function PassageModal({
               key={verse.verse}
               data-focused={focused ? "true" : undefined}
               ref={verse.verse === firstFocusVerse ? focusVerseRef : undefined}
-              className={`scroll-mt-6 rounded-md px-2 py-1.5 text-sm leading-7 ${focused ? "bg-teal-50 text-teal-950" : "text-slate-700"
+              className={`scroll-mt-6 rounded-md px-2 py-1.5 text-sm leading-7 ${focused ? "bg-teal-50 text-teal-950 dark:bg-teal-950/50 dark:text-teal-100" : "text-slate-700 dark:text-slate-300"
                 }`}
             >
-              <span className="mr-2 text-xs font-black text-teal-700">{verseLabel(verse.content, verse.verse, translation)}</span>
+              <span className="mr-2 text-xs font-black text-teal-700 dark:text-teal-300">{verseLabel(verse.content, verse.verse, translation)}</span>
               {verseText(verse.content, translation)}
             </p>
           );
