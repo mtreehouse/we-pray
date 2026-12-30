@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, CalendarDays, CalendarPlus, Crown, Info, Plus, Search } from "lucide-react";
+import { BookOpen, CalendarDays, CalendarPlus, ChevronDown, ChevronLeft, ChevronRight, Crown, Info, Plus, Search } from "lucide-react";
 import { RoomListGuide } from "@/components/RoomListGuide";
 import { Modal } from "@/components/ui/Modal";
 import { Toast } from "@/components/ui/Toast";
@@ -440,19 +440,11 @@ function CreateBibleRoomModal({
         />
 
         <div>
-          <label htmlFor="bible-room-start-date" className="mb-2 flex items-center gap-1.5 text-sm font-black text-slate-700 dark:text-slate-300">
+          <div className="mb-2 flex items-center gap-1.5 text-sm font-black text-slate-700 dark:text-slate-300">
             <CalendarPlus size={16} />
             시작 날짜
-          </label>
-          <input
-            id="bible-room-start-date"
-            type="date"
-            value={startDate}
-            min={minStartDate}
-            max={maxStartDate}
-            onChange={(event) => setStartDate(event.target.value)}
-            className="w-full min-w-0 appearance-none rounded-lg border border-slate-200 bg-white px-4 py-3 font-bold text-slate-900 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:[color-scheme:dark]"
-          />
+          </div>
+          <StartDatePicker value={startDate} min={minStartDate} max={maxStartDate} onChange={setStartDate} />
         </div>
 
         <div>
@@ -539,6 +531,120 @@ function CreateBibleRoomModal({
       </div>
     </Modal>
   );
+}
+
+function StartDatePicker({
+  value,
+  min,
+  max,
+  onChange
+}: {
+  value: string;
+  min: string;
+  max: string;
+  onChange: (dateKey: string) => void;
+}) {
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [visibleMonth, setVisibleMonth] = useState(() => value.slice(0, 7));
+  const todayKey = todayDateKey();
+  const cells = useMemo(() => buildMonthCells(visibleMonth), [visibleMonth]);
+  const canMovePrev = visibleMonth > min.slice(0, 7);
+  const canMoveNext = visibleMonth < max.slice(0, 7);
+
+  useEffect(() => {
+    setVisibleMonth(value.slice(0, 7));
+  }, [value]);
+
+  function moveMonth(delta: number) {
+    const next = new Date(`${visibleMonth}-01T00:00:00.000Z`);
+    next.setUTCMonth(next.getUTCMonth() + delta);
+    setVisibleMonth(next.toISOString().slice(0, 7));
+  }
+
+  const navButtonClass =
+    "grid h-9 w-9 place-items-center rounded-full bg-slate-100 text-slate-700 transition disabled:opacity-30 dark:bg-slate-800 dark:text-slate-200";
+
+  return (
+    <div className={`rounded-lg border bg-white dark:bg-slate-900 ${calendarOpen ? "border-teal-500" : "border-slate-200 dark:border-slate-700"}`}>
+      <button
+        type="button"
+        onClick={() => setCalendarOpen((current) => !current)}
+        aria-expanded={calendarOpen}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left font-bold text-slate-900 dark:text-slate-100"
+      >
+        <span>
+          {formatPlanDate(value)}
+          {value === todayKey ? <span className="ml-2 rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-black text-teal-700 dark:bg-teal-950/50 dark:text-teal-200">오늘</span> : null}
+        </span>
+        <ChevronDown size={18} className={`shrink-0 text-slate-400 transition-transform ${calendarOpen ? "rotate-180" : ""}`} />
+      </button>
+
+      {calendarOpen ? (
+        <div className="border-t border-slate-100 px-3 pb-3 pt-3 dark:border-slate-800">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <button type="button" onClick={() => moveMonth(-1)} disabled={!canMovePrev} className={navButtonClass} aria-label="이전 달" title="이전 달">
+              <ChevronLeft size={17} />
+            </button>
+            <p className="font-black text-slate-950 dark:text-slate-50">{visibleMonth.replace("-", ".")}</p>
+            <button type="button" onClick={() => moveMonth(1)} disabled={!canMoveNext} className={navButtonClass} aria-label="다음 달" title="다음 달">
+              <ChevronRight size={17} />
+            </button>
+          </div>
+          <div className="mb-1 grid grid-cols-7 text-center text-[11px] font-black text-slate-400 dark:text-slate-500">
+            {planWeekdays.map((day, index) => (
+              <span key={day} className={index === 0 ? "text-rose-400 dark:text-rose-400/80" : ""}>{day}</span>
+            ))}
+          </div>
+          <div className="grid grid-cols-7 gap-1">
+            {cells.map((date, index) => {
+              if (!date) return <div key={`empty-${index}`} className="h-10" />;
+              const selectable = date >= min && date <= max;
+              const selected = date === value;
+              const isToday = date === todayKey;
+              const isSunday = index % 7 === 0;
+              return (
+                <button
+                  key={date}
+                  type="button"
+                  disabled={!selectable}
+                  aria-label={formatPlanDate(date)}
+                  aria-pressed={selected}
+                  onClick={() => {
+                    onChange(date);
+                    setCalendarOpen(false);
+                  }}
+                  className={`h-10 rounded-lg text-sm font-black transition disabled:cursor-default ${
+                    selected
+                      ? "bg-teal-700 text-white shadow-[0_6px_14px_rgba(15,118,110,0.28)]"
+                      : !selectable
+                        ? "text-slate-200 dark:text-slate-700"
+                        : isToday
+                          ? "bg-teal-50 text-teal-900 hover:bg-teal-100 dark:bg-teal-950/40 dark:text-teal-100"
+                          : `hover:bg-slate-100 dark:hover:bg-slate-800 ${isSunday ? "text-rose-500 dark:text-rose-400" : "text-slate-700 dark:text-slate-200"}`
+                  }`}
+                >
+                  {Number(date.slice(8, 10))}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function buildMonthCells(monthKey: string) {
+  const firstDate = new Date(`${monthKey}-01T00:00:00.000Z`);
+  const daysInMonth = new Date(Date.UTC(firstDate.getUTCFullYear(), firstDate.getUTCMonth() + 1, 0)).getUTCDate();
+  const cells: Array<string | null> = Array.from({ length: firstDate.getUTCDay() }, () => null);
+
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    cells.push(`${monthKey}-${String(day).padStart(2, "0")}`);
+  }
+
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
 }
 
 const planWeekdays = ["일", "월", "화", "수", "목", "금", "토"];
