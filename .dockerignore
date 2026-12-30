@@ -8,3 +8,6 @@ tsconfig.tsbuildinfo
 .env.*
 tests
 vitest.config.ts
+playwright.config.ts
+test-results
+playwright-report

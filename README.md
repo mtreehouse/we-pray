@@ -215,7 +215,15 @@ npm test                 # 단위 테스트 (tests/unit) - DB 없이 실행
 npm run test:stack:up                                   # 이미지 빌드 → 테스트 DB(tmpfs) → 마이그레이션 → 성경 seed → 앱 기동
 export $(scripts/test-stack.sh env | xargs)             # TEST_DATABASE_URL, TEST_BASE_URL, TEST_NEXTAUTH_SECRET
 npm run test:integration
+npm run test:e2e                                        # 브라우저 테스트 (아래 참고)
 npm run test:stack:down                                 # 테스트 컨테이너·데이터 삭제
+```
+
+브라우저 테스트(tests/e2e)는 [Playwright](https://playwright.dev)로 같은 테스트 스택에 접속해 실제 화면의 클릭·입력 동작을 검증합니다(방 생성·입장, 기도제목, 성경방 생성 팝업의 달력과 미리보기, 읽기 완료·묵상, 암송 카드, 설정, 관리자 화면).
+
+```bash
+npx playwright install chromium                         # 처음 한 번. 설치된 Chromium 을 쓰려면 생략하고 아래 변수를 지정
+PLAYWRIGHT_CHROMIUM_PATH=/usr/bin/chromium npm run test:e2e
 ```
 
 - 테스트 스택은 `wepray-test-db`(55439), `wepray-test-app`(57639) 컨테이너를 쓰고 운영 DB(`wp-db`)에는 접속하지 않습니다. DB 이름이 `_test`로 끝나지 않으면 통합 테스트가 시작되지 않습니다.

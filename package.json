@@ -10,6 +10,7 @@
     "test": "vitest run --project unit",
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
+    "test:e2e": "playwright test",
     "test:stack:up": "scripts/test-stack.sh up",
     "test:stack:down": "scripts/test-stack.sh down",
     "prisma:generate": "prisma generate",
@@ -35,6 +36,7 @@
     "react-dom": "18.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^22.9.0",
     "@types/react": "^18.3.12",
