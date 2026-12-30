@@ -7,6 +7,11 @@
     "build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint .",
+    "test": "vitest run --project unit",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:stack:up": "scripts/test-stack.sh up",
+    "test:stack:down": "scripts/test-stack.sh down",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
     "prisma:dev": "prisma migrate dev",
@@ -39,8 +44,9 @@
     "eslint-config-next": "16.2.4",
     "postcss": "^8.5.10",
     "tailwindcss": "^3.4.15",
+    "tsx": "^4.19.2",
     "typescript": "^5.6.3",
-    "tsx": "^4.19.2"
+    "vitest": "^3.2.7"
   },
   "overrides": {
     "postcss": "^8.5.10"

@@ -201,6 +201,26 @@ tmux attach -t wepray
 tmux kill-session -t wepray
 ```
 
+## 테스트
+
+테스트는 [Vitest](https://vitest.dev)로 작성되어 있습니다.
+
+```bash
+npm test                 # 단위 테스트 (tests/unit) - DB 없이 실행
+```
+
+통합 테스트(tests/integration)는 운영과 분리된 테스트 전용 Postgres·앱 컨테이너를 띄워 실제 HTTP 요청으로 검증합니다. 로그인은 테스트 전용 시크릿으로 서명한 세션 쿠키로 대신하며, 메일·OAuth 같은 외부 서비스는 호출하지 않습니다.
+
+```bash
+npm run test:stack:up                                   # 이미지 빌드 → 테스트 DB(tmpfs) → 마이그레이션 → 성경 seed → 앱 기동
+export $(scripts/test-stack.sh env | xargs)             # TEST_DATABASE_URL, TEST_BASE_URL, TEST_NEXTAUTH_SECRET
+npm run test:integration
+npm run test:stack:down                                 # 테스트 컨테이너·데이터 삭제
+```
+
+- 테스트 스택은 `wepray-test-db`(55439), `wepray-test-app`(57639) 컨테이너를 쓰고 운영 DB(`wp-db`)에는 접속하지 않습니다. DB 이름이 `_test`로 끝나지 않으면 통합 테스트가 시작되지 않습니다.
+- 도커 소켓만 공유하는 컨테이너 안에서 실행할 때는 `TEST_HOST=172.17.0.1`처럼 도커 브리지 주소를 지정합니다.
+
 ## 운영 실행
 
 루트 디렉터리에서 Docker Compose로 실행합니다.
