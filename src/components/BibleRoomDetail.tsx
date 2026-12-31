@@ -27,6 +27,7 @@ import {
   Trash2,
   X
 } from "lucide-react";
+import { BibleCertificateCard } from "@/components/BibleCertificateCard";
 import { RoomShareModal } from "@/components/RoomShareModal";
 import { Modal } from "@/components/ui/Modal";
 import { Toast } from "@/components/ui/Toast";
@@ -1033,6 +1034,9 @@ export function BibleRoomDetail({
 
       {activeTab === "plan" ? (
         <PlanTab
+          roomId={room.id}
+          completedPlanDate={completedPlanDate}
+          onToast={showToast}
           currentUserId={currentUserId}
           members={members}
           days={planDays}
@@ -3223,6 +3227,9 @@ function ReactionEmojiBurst({ emoji, variant = "celebrate" }: { emoji: string; v
 }
 
 function PlanTab({
+  roomId,
+  completedPlanDate,
+  onToast,
   currentUserId,
   members,
   days,
@@ -3232,6 +3239,9 @@ function PlanTab({
   onSelectDate,
   guideActive = false
 }: {
+  roomId: string;
+  completedPlanDate: string | null;
+  onToast: (message: string) => void;
   currentUserId: string;
   members: RoomMember[];
   days: PlanDay[];
@@ -3260,6 +3270,9 @@ function PlanTab({
 
   return (
     <section className="flex-1 px-4 pb-8 pt-4 dark:bg-slate-950">
+      {!guideActive && completedPlanDate ? (
+        <BibleCertificateCard roomId={roomId} completedPlanDate={completedPlanDate} onToast={onToast} />
+      ) : null}
       <div data-guide="plan-calendar">
         <PlanCalendar days={displayDays} selectedDate={displaySelectedDate} planDateRange={displayPlanDateRange} onSelectDate={guideActive ? () => undefined : onSelectDate} showLegend />
       </div>
