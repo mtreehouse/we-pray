@@ -65,7 +65,8 @@ async function buildProgressSummary(roomId: string) {
     const totalCount = eligibleDates.length;
     const earnedPoints = completedCount * 50 + reflectionCount * 50;
     const possiblePoints = totalCount * 100;
-    const rate = possiblePoints === 0 ? 100 : Math.round((earnedPoints / possiblePoints) * 100);
+    // 채울 날이 아직 없으면(시작 전이거나 통독이 끝난 뒤에 들어온 경우) 0% 로 둔다.
+    const rate = possiblePoints === 0 ? 0 : Math.round((earnedPoints / possiblePoints) * 100);
 
     earnedTotal += earnedPoints;
     possibleTotal += possiblePoints;
@@ -91,7 +92,7 @@ async function buildProgressSummary(roomId: string) {
     totalCount: Math.round(possibleTotal / 100),
     earnedPoints: earnedTotal,
     possiblePoints: possibleTotal,
-    overallRate: possibleTotal === 0 ? 100 : Math.round((earnedTotal / possibleTotal) * 100),
+    overallRate: possibleTotal === 0 ? 0 : Math.round((earnedTotal / possibleTotal) * 100),
     members: memberProgress
   };
 }

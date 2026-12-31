@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { previewBiblePlan, type BibleBookChapterCount } from "@/lib/bible-plan-dates";
 import { anon, createUser, kstDateKey, prisma, unique, type TestUser } from "../helpers/integration";
+import { finishRoom } from "../helpers/finished-room";
 
 type PlanDay = {
   date: string;
@@ -585,16 +586,29 @@ describe("읽기 완료와 달성률", () => {
     expect((await outsider.api.get(path)).status).toBe(403);
   });
 
-  it("아직 시작하지 않은 방은 진행할 날짜가 0일이고 달성률 100% 로 표시한다", async () => {
+  it("아직 시작하지 않은 방은 진행할 날짜가 0일이고 달성률 0% 로 표시한다", async () => {
     const future = await createRoom(owner, { startDate: kstDateKey(30) });
     const response = await owner.api.get<{ progress: Progress }>(`/api/bible-rooms/${future.roomId}/progress`);
 
-    expect(response.body.progress).toMatchObject({ currentPlanDays: 0, possiblePoints: 0, overallRate: 100 });
+    expect(response.body.progress).toMatchObject({ currentPlanDays: 0, possiblePoints: 0, overallRate: 0 });
     expect(response.body.progress.totalPlanDays).toBeGreaterThan(0);
-    expect(response.body.progress.members[0]).toMatchObject({ totalCount: 0, rate: 100 });
+    expect(response.body.progress.members[0]).toMatchObject({ totalCount: 0, rate: 0 });
     // 시작 전에는 오늘 플랜이 없다.
     expect((await owner.api.post(`/api/bible-rooms/${future.roomId}/progress`, { date: today })).status).toBe(404);
     expect((await owner.api.get<Reading>(`/api/bible-rooms/${future.roomId}/reading?date=${today}`)).body.chapters).toEqual([]);
+  });
+
+  it("통독이 끝난 뒤에 들어온 사람은 채울 날이 0일이라 0% 로 표시한다", async () => {
+    const finished = await createRoom(owner);
+    await finishRoom(finished.roomId);
+    const late = await createUser();
+    await late.api.post("/api/bible-rooms/join", { roomId: finished.roomId, password: finished.password });
+
+    const response = await late.api.get<{ progress: Progress }>(`/api/bible-rooms/${finished.roomId}/progress`);
+    const mine = response.body.progress.members.find((item) => item.userId === late.user.id)!;
+    expect(mine).toMatchObject({ totalCount: 0, completedCount: 0, reflectionCount: 0, possiblePoints: 0, rate: 0 });
+    // 방 전체로도 채울 날이 없으므로 0% 다.
+    expect(response.body.progress).toMatchObject({ possiblePoints: 0, overallRate: 0 });
   });
 });
 
