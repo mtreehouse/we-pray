@@ -27,7 +27,7 @@ import {
   Trash2,
   X
 } from "lucide-react";
-import { BibleCertificateCard } from "@/components/BibleCertificateCard";
+import { BibleCertificateCard, prefetchCertificateState } from "@/components/BibleCertificateCard";
 import { RoomShareModal } from "@/components/RoomShareModal";
 import { Modal } from "@/components/ui/Modal";
 import { Toast } from "@/components/ui/Toast";
@@ -317,6 +317,10 @@ export function BibleRoomDetail({
     const lastPlanDate = getLastPlanDate(planDays);
     return lastPlanDate && initialDate > lastPlanDate ? lastPlanDate : null;
   }, [initialDate, planDays]);
+  // 끝난 방은 증서 상태를 미리 받아 두어 플랜 탭에서 카드가 바로 보이게 한다.
+  useEffect(() => {
+    if (completedPlanDate) prefetchCertificateState(room.id);
+  }, [completedPlanDate, room.id]);
   const currentChapter = chapters[chapterIndex] ?? null;
   const translationSettings = useMemo(
     () => translations.length > 0 ? translations : defaultBibleTranslationSettings,

@@ -31,6 +31,31 @@ type CertificateState = {
   certificate: { number: string; name: string; issuedDate: string } | null;
 };
 
+// 플랜 탭을 열 때마다 기다리지 않도록 방별 상태를 기억해 두고, 보여준 뒤에 조용히 새로 받아 온다.
+const stateCache = new Map<string, CertificateState>();
+const pending = new Map<string, Promise<CertificateState | null>>();
+
+function fetchCertificateState(roomId: string) {
+  const running = pending.get(roomId);
+  if (running) return running;
+  const request = fetch(`/api/bible-rooms/${roomId}/certificate`, { cache: "no-store" })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((data: CertificateState | null) => {
+      if (!data?.status) return null;
+      stateCache.set(roomId, data);
+      return data;
+    })
+    .catch(() => null)
+    .finally(() => pending.delete(roomId));
+  pending.set(roomId, request);
+  return request;
+}
+
+/** 방 화면이 열릴 때 미리 받아 두면 플랜 탭에서 카드가 바로 보인다. */
+export function prefetchCertificateState(roomId: string) {
+  void fetchCertificateState(roomId);
+}
+
 function formatDay(dateKey: string) {
   const [year, month, day] = dateKey.slice(0, 10).split("-").map(Number);
   return `${year}. ${month}. ${day}.`;
@@ -76,7 +101,7 @@ export function BibleCertificateCard({
   completedPlanDate: string;
   onToast?: (message: string) => void;
 }) {
-  const [state, setState] = useState<CertificateState | null>(null);
+  const [state, setState] = useState<CertificateState | null>(() => stateCache.get(roomId) ?? null);
   const [nameOpen, setNameOpen] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [name, setName] = useState("");
@@ -85,12 +110,9 @@ export function BibleCertificateCard({
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/bible-rooms/${roomId}/certificate`, { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data: CertificateState | null) => {
-        if (!cancelled && data?.status) setState(data);
-      })
-      .catch(() => undefined);
+    void fetchCertificateState(roomId).then((data) => {
+      if (!cancelled && data) setState(data);
+    });
     return () => {
       cancelled = true;
     };
@@ -121,6 +143,7 @@ export function BibleCertificateCard({
         setError(data.error ?? "증서를 발급하지 못했습니다. 다시 시도해주세요.");
         return;
       }
+      stateCache.set(roomId, data);
       setState(data);
       setNameOpen(false);
       setViewerOpen(true);
@@ -210,6 +233,11 @@ export function BibleCertificateCard({
               증서 발급받기
             </button>
           </>
+        )}
+        {status.sharingComplete ? null : (
+          <p data-testid="certificate-sharing-hint" className="relative mx-auto mt-3 max-w-sm break-keep text-xs font-semibold leading-5 text-indigo-500/90 dark:text-indigo-300/90">
+            나눔까지 완료해서 증명서를 받아보세요.
+          </p>
         )}
       </div>
 

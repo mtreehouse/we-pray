@@ -80,6 +80,7 @@ test.describe("통독 완주 증서", () => {
     await expect(card).toHaveAttribute("data-state", "locked");
     await expect(card).toContainText("완료해서 증서를 받아보세요");
     await expect(card.getByRole("button")).toHaveCount(0);
+    await expect(card.getByTestId("certificate-sharing-hint")).toHaveCount(0);
     // 카드는 플랜 탭 맨 위(달력보다 위)에 있다.
     const cardBox = (await card.boundingBox())!;
     const calendarBox = (await page.locator('[data-guide="plan-calendar"]').boundingBox())!;
@@ -98,6 +99,9 @@ test.describe("통독 완주 증서", () => {
     await expect(card).toHaveAttribute("data-state", "ready");
     await expect(card).toContainText("통독 완주 증서가 준비됐어요");
     await expect(card).toContainText("모든 날의 말씀 읽기를 채우셨어요.");
+    // 읽기만 채운 사람에게는 나눔까지 채우면 달라지는 점을 알려준다.
+    const hint = card.getByTestId("certificate-sharing-hint");
+    await expect(hint).toHaveText("나눔까지 완료해서 증명서를 받아보세요.");
     // 도장이 찍히는 움직임과 버튼의 빛이 적용되어 있다.
     await expect(card.locator("img.bible-certificate-stamp")).toHaveCSS("animation-name", "bibleCertificateStamp");
     await expect(card.locator(".bible-certificate-shine")).toHaveCSS("animation-name", "bibleCertificateShine");
@@ -142,6 +146,7 @@ test.describe("통독 완주 증서", () => {
     await page.getByRole("button", { name: "닫기", exact: true }).click();
     await expect(card).toHaveAttribute("data-state", "issued");
     await expect(card).toContainText("홍길동 님의 완주 증서");
+    await expect(hint).toBeVisible();
     await expect(card).toContainText("발급번호 " + number);
     await card.getByRole("button", { name: "증서 보기" }).click();
     await expect(image).toBeVisible();
@@ -174,11 +179,37 @@ test.describe("통독 완주 증서", () => {
     await openPlanTab(page, roomId);
     const card = page.getByTestId("certificate-card");
     await expect(card).toContainText("모든 날의 말씀 읽기와 나눔을 채우셨어요.");
+    await expect(card.getByTestId("certificate-sharing-hint")).toHaveCount(0);
     await card.getByRole("button", { name: "증서 발급받기" }).click();
     await page.getByLabel("증서에 넣을 이름").fill("이나눔");
     await page.getByRole("button", { name: "발급받기", exact: true }).click();
     await expect(page.getByTestId("certificate-image")).toBeVisible();
     await saveCertificateImage(page, "app-certificate-share.png");
+    await context.close();
+  });
+
+  test("플랜 탭을 다시 열면 증서 상태를 새로 기다리지 않고 카드가 바로 보인다", async ({ browser }) => {
+    const { page, api, user, context } = await loginAsNewUser(browser);
+    const { roomId } = await createRoom(api);
+    await finishRoom(roomId);
+    await readAllDays(roomId, user.id);
+
+    // 방 화면을 열 때 미리 받아 둔다(플랜 탭을 누르기 전).
+    const prefetch = page.waitForResponse((response) => response.url().endsWith(`/api/bible-rooms/${roomId}/certificate`));
+    await page.goto("/bible-room/" + roomId);
+    await prefetch;
+
+    // 이후에는 응답을 한참 늦춰도 탭을 누르자마자 카드가 있다.
+    await page.route(`**/api/bible-rooms/${roomId}/certificate`, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      await route.continue().catch(() => undefined);
+    });
+    for (let round = 0; round < 2; round += 1) {
+      await page.getByRole("button", { name: "플랜", exact: true }).click();
+      await expect(page.getByTestId("certificate-card")).toBeVisible({ timeout: 1_000 });
+      await page.getByRole("button", { name: "나눔", exact: true }).click();
+      await expect(page.getByTestId("certificate-card")).toHaveCount(0);
+    }
     await context.close();
   });
 
