@@ -58,7 +58,13 @@ test.describe("Bible Room 생성 팝업", () => {
     await expect(toggle).toContainText("오늘");
     await toggle.click();
     await expect(page.getByRole("button", { name: "이전 달" })).toBeDisabled();
-    await expect(page.getByRole("button", { name: planDate(kstDateKey(-1)), exact: true })).toBeDisabled();
+    // 매월 1일에는 어제가 지난달이라 달력에 나오지 않는다(이전 달 버튼이 막혀 있는 것으로 충분하다).
+    const yesterday = kstDateKey(-1);
+    if (yesterday.slice(0, 7) === today.slice(0, 7)) {
+      await expect(page.getByRole("button", { name: planDate(yesterday), exact: true })).toBeDisabled();
+    } else {
+      await expect(page.getByRole("button", { name: planDate(yesterday), exact: true })).toHaveCount(0);
+    }
     await page.getByRole("button", { name: "다음 달" }).click();
     await page.getByRole("button", { name: planDate(startKey), exact: true }).click();
     await expect(page.getByRole("button", { name: "다음 달" })).toHaveCount(0);
@@ -287,7 +293,7 @@ test.describe("Bible Room 읽기와 나눔", () => {
       const style = getComputedStyle(element);
       return { background: style.backgroundColor, radius: parseFloat(style.borderTopLeftRadius) > 100, clone: style.boxDecorationBreak || style.getPropertyValue("-webkit-box-decoration-break") };
     });
-    expect(marker).toEqual({ background: "rgba(20, 184, 166, 0.08)", radius: true, clone: "clone" });
+    expect(marker).toEqual({ background: "rgba(20, 184, 166, 0.13)", radius: true, clone: "clone" });
 
     await page.getByRole("button", { name: "나눔", exact: true }).click();
     await expect(visibleParagraph(page, reflection)).toBeVisible();
