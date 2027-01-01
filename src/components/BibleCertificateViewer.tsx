@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Noto_Sans_KR, Noto_Serif_KR } from "next/font/google";
 import { Download, Share2 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import {
@@ -12,9 +11,34 @@ import {
   type CertificateContent
 } from "@/lib/certificate-canvas";
 
-// 한글 글꼴은 글자 묶음별로 나뉘어 있어, 증서에 쓰는 글자만 그때 받아 온다.
-const serifFont = Noto_Serif_KR({ weight: ["400", "900"], preload: false, display: "swap" });
-const sansFont = Noto_Sans_KR({ weight: ["500", "700"], preload: false, display: "swap" });
+// 증서 글꼴(Noto Serif KR / Noto Sans KR)은 public/fonts/certificate 에 둔 파일을 쓴다. 빌드할 때 외부에서 받지 않는다.
+// 한글 글꼴은 글자 묶음별로 나뉘어 있어, 증서를 열 때 쓰는 글자만 받아 온다.
+const CERTIFICATE_FONT_CSS = "/fonts/certificate/fonts.css";
+const CERTIFICATE_FONTS = {
+  serif: '"WePray Certificate Serif", "Noto Serif KR", serif',
+  sans: '"WePray Certificate Sans", "Noto Sans KR", sans-serif'
+};
+
+let fontCssPromise: Promise<void> | null = null;
+
+function loadFontCss() {
+  if (!fontCssPromise) {
+    fontCssPromise = new Promise<void>((resolve) => {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = CERTIFICATE_FONT_CSS;
+      link.onload = () => resolve();
+      // 받지 못해도 기기 글꼴로 증서를 그린다. 다음에 열 때 다시 시도한다.
+      link.onerror = () => {
+        link.remove();
+        fontCssPromise = null;
+        resolve();
+      };
+      document.head.appendChild(link);
+    });
+  }
+  return fontCssPromise;
+}
 
 function loadSeal() {
   return new Promise<HTMLImageElement | null>((resolve) => {
@@ -47,8 +71,8 @@ export default function BibleCertificateViewer({
     setFailed(false);
 
     (async () => {
-      const fonts = { serif: serifFont.style.fontFamily, sans: sansFont.style.fontFamily };
-      const [seal] = await Promise.all([loadSeal(), loadCertificateFonts(fonts, content)]);
+      const fonts = CERTIFICATE_FONTS;
+      const [seal] = await Promise.all([loadSeal(), loadFontCss().then(() => loadCertificateFonts(fonts, content))]);
       if (cancelled) return;
       const canvas = document.createElement("canvas");
       drawCertificate(canvas, content, fonts, seal);

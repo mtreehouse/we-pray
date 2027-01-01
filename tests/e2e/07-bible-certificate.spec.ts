@@ -133,7 +133,7 @@ test.describe("통독 완주 증서", () => {
     await saveCertificateImage(page, "app-certificate-read.png");
     // 증서 글꼴이 실제로 받아져 쓰였다(기기 기본 글꼴로 그려지지 않았다).
     expect(await page.evaluate(() => [...document.fonts].filter((face) => face.status === "loaded").map((face) => face.family.replace(/['"]/g, "")))).toEqual(
-      expect.arrayContaining(["Noto Serif KR", "Noto Sans KR"])
+      expect.arrayContaining(["WePray Certificate Serif", "WePray Certificate Sans"])
     );
 
     // 내려받기
